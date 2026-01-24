@@ -1,0 +1,161 @@
+# Copyright (C) 2024 ZionPe / Micahguru
+# This file is distributed under the GPLv2 or later.
+msgid ""
+msgstr ""
+"Project-Id-Version: ZionPe Payments 1.4.8\n"
+"Report-Msgid-Bugs-To: https://zionpe.com\n"
+"POT-Creation-Date: 2024-01-01 00:00:00+00:00\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"PO-Revision-Date: 2024-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+
+#: zionpe-payments.php
+msgid "ZionPe Payments"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "ZionPe"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "ZionPe Payments Settings"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Installed Version:"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Updates are managed through WordPress.org"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Verifying connection..."
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Site Key not configured. Enter your ZionPe Site Key below."
+msgstr ""
+
+#: zionpe-payments.php
+msgid "API Configuration"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "ZionPe API Base URL"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "ZionPe Site Key"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Verify Connection"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Get your Site Key from your Micahguru dashboard."
+msgstr ""
+
+#: zionpe-payments.php
+msgid "WooCommerce Settings"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Enable on Checkout"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Show ZionPe as payment option on WooCommerce checkout page"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Payment Settings"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Return URL After Payment"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Success Message"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Save Settings"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Shortcode Usage"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Help & Support"
+msgstr ""
+
+#: zionpe-payments.php
+msgid "Settings"
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Credit/Debit Card"
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Pay securely using your credit or debit card."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Enable/Disable"
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Enable ZionPe Payments"
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Payment error: Please complete the card payment form."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Order not found."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Payment failed: No payment intent received."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "ZionPe payment completed. Payment Intent ID: %s"
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Unable to verify payment. Please contact support."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Invalid response from payment server."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Payment verification failed."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "No payment intent found for this order."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Unable to process refund. Please contact support."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "Refund failed."
+msgstr ""
+
+#: includes/class-zionpe-wc-gateway.php
+msgid "ZionPe refund processed. Amount: %s. Reason: %s"
+msgstr ""

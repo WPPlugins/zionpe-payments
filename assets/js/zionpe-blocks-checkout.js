@@ -1,0 +1,438 @@
+/**
+ * ZionPe Payments - WooCommerce Blocks Checkout Integration
+ * 
+ * CRITICAL: Payment element only mounts AFTER billing fields are complete
+ * This prevents card charges when form validation would fail
+ * 
+ * @package ZionPe_Payments
+ * @since 1.4.5
+ */
+
+(function() {
+    'use strict';
+
+    const { registerPaymentMethod } = window.wc.wcBlocksRegistry;
+    const { createElement, useState, useEffect, useCallback } = window.wp.element;
+    const { decodeEntities } = window.wp.htmlEntities;
+    const { getSetting } = window.wc.wcSettings;
+
+    // Get settings from PHP
+    const settings = getSetting('zionpe_data', {});
+    const title = settings.title || 'Credit/Debit Card';
+    const description = settings.description || 'Pay securely using your credit or debit card.';
+
+    /**
+     * Check if billing address is complete
+     */
+    const isBillingComplete = (billingAddress) => {
+        if (!billingAddress) return false;
+        
+        const required = [
+            billingAddress.first_name,
+            billingAddress.last_name,
+            billingAddress.address_1,
+            billingAddress.city,
+            billingAddress.postcode,
+            billingAddress.country
+        ];
+        
+        return required.every(field => field && field.trim() !== '');
+    };
+
+    /**
+     * Get missing billing fields
+     */
+    const getMissingFields = (billingAddress) => {
+        if (!billingAddress) return ['All billing fields'];
+        
+        const fields = {
+            'First name': billingAddress.first_name,
+            'Last name': billingAddress.last_name,
+            'Address': billingAddress.address_1,
+            'City': billingAddress.city,
+            'Postcode': billingAddress.postcode,
+            'Country': billingAddress.country
+        };
+        
+        return Object.entries(fields)
+            .filter(([key, value]) => !value || value.trim() === '')
+            .map(([key]) => key);
+    };
+
+    /**
+     * ZionPe Payment Component
+     */
+    const ZionpePaymentMethod = (props) => {
+        const { eventRegistration, emitResponse, billing } = props;
+        const { onPaymentSetup } = eventRegistration;
+        
+        const [stripe, setStripe] = useState(null);
+        const [elements, setElements] = useState(null);
+        const [paymentElement, setPaymentElement] = useState(null);
+        const [clientSecret, setClientSecret] = useState(null);
+        const [error, setError] = useState(null);
+        const [isLoading, setIsLoading] = useState(false);
+        const [isProcessing, setIsProcessing] = useState(false);
+        const [isPaymentReady, setIsPaymentReady] = useState(false);
+
+        // Check billing completeness
+        const billingComplete = isBillingComplete(billing.billingAddress);
+        const missingFields = getMissingFields(billing.billingAddress);
+
+        // Initialize payment ONLY when billing is complete
+        useEffect(() => {
+            // Reset if billing becomes incomplete
+            if (!billingComplete) {
+                if (paymentElement) {
+                    try {
+                        paymentElement.unmount();
+                    } catch (e) {}
+                }
+                setStripe(null);
+                setElements(null);
+                setPaymentElement(null);
+                setClientSecret(null);
+                setIsPaymentReady(false);
+                setIsLoading(false);
+                return;
+            }
+
+            // Don't re-initialize if already done
+            if (clientSecret && stripe) {
+                return;
+            }
+
+            const initializePayment = async () => {
+                setIsLoading(true);
+                setError(null);
+
+                try {
+                    const apiUrl = (settings.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
+                    const siteKey = settings.site_key || '';
+                    // WooCommerce Blocks: cart total in pence, convert to pounds
+                    const cartTotalPence = billing.cartTotal.value || 0;
+                    const cartTotal = cartTotalPence / 100;
+                    const currency = settings.currency || 'GBP';
+
+                    if (!siteKey) {
+                        setError('Payment gateway is not configured. Please contact the store owner.');
+                        setIsLoading(false);
+                        return;
+                    }
+
+                    if (cartTotal <= 0) {
+                        setError('Invalid cart total.');
+                        setIsLoading(false);
+                        return;
+                    }
+
+                    console.log('[ZionPe] Initializing payment for', cartTotal, currency);
+
+                    // Create payment intent
+                    const response = await fetch(apiUrl + '/wp/checkout/create-intent', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            siteKey: siteKey,
+                            amount: cartTotal,
+                            currency: currency.toLowerCase(),
+                            customerEmail: billing.billingAddress?.email || '',
+                            siteUrl: window.location.origin,
+                        }),
+                    });
+
+                    const data = await response.json();
+
+                    if (!data.success) {
+                        setError(data.message || 'Failed to initialize payment.');
+                        setIsLoading(false);
+                        return;
+                    }
+
+                    // Initialize Stripe
+                    const stripeInstance = window.Stripe(data.publishableKey, {
+                        stripeAccount: data.connectedAccountId,
+                    });
+
+                    // Create Elements with payment element disabled initially
+                    const elementsInstance = stripeInstance.elements({
+                        clientSecret: data.clientSecret,
+                        appearance: {
+                            theme: 'stripe',
+                            variables: {
+                                colorPrimary: '#111827',
+                                borderRadius: '6px',
+                            },
+                        },
+                    });
+
+                    // Create Payment Element - DISABLE Link to prevent auto-payment
+                    const paymentEl = elementsInstance.create('payment', {
+                        layout: 'tabs',
+                        wallets: {
+                            applePay: 'auto',
+                            googlePay: 'auto',
+                        },
+                        // Disable Link to prevent saved card auto-payment issues
+                        paymentMethodOrder: ['card', 'google_pay', 'apple_pay'],
+                    });
+
+                    setStripe(stripeInstance);
+                    setElements(elementsInstance);
+                    setPaymentElement(paymentEl);
+                    setClientSecret(data.clientSecret);
+                    setIsLoading(false);
+
+                    console.log('[ZionPe] Payment initialized successfully');
+
+                } catch (err) {
+                    console.error('[ZionPe] Init error:', err);
+                    setError('Failed to load payment form. Please refresh.');
+                    setIsLoading(false);
+                }
+            };
+
+            initializePayment();
+        }, [billingComplete, billing.cartTotal.value]);
+
+        // Mount payment element when ready
+        useEffect(() => {
+            if (!paymentElement || !billingComplete) return;
+
+            const container = document.getElementById('zionpe-payment-element');
+            if (container) {
+                try {
+                    paymentElement.mount(container);
+                    
+                    paymentElement.on('ready', () => {
+                        setIsPaymentReady(true);
+                        console.log('[ZionPe] Payment element ready');
+                    });
+
+                    paymentElement.on('change', (event) => {
+                        if (event.complete) {
+                            console.log('[ZionPe] Payment details complete');
+                        }
+                    });
+                } catch (e) {
+                    console.error('[ZionPe] Mount error:', e);
+                }
+            }
+
+            return () => {
+                if (paymentElement) {
+                    try {
+                        paymentElement.unmount();
+                    } catch (e) {}
+                }
+            };
+        }, [paymentElement, billingComplete]);
+
+        // Handle payment setup - runs when user clicks checkout
+        useEffect(() => {
+            const unsubscribe = onPaymentSetup(async () => {
+                console.log('[ZionPe] onPaymentSetup called, billingComplete:', billingComplete);
+
+                // CRITICAL: Double-check billing before ANY payment processing
+                if (!isBillingComplete(billing.billingAddress)) {
+                    const missing = getMissingFields(billing.billingAddress);
+                    console.log('[ZionPe] Blocking payment - missing fields:', missing);
+                    return {
+                        type: emitResponse.responseTypes.ERROR,
+                        message: 'Please complete billing details: ' + missing.join(', '),
+                    };
+                }
+
+                if (!stripe || !elements || !clientSecret) {
+                    return {
+                        type: emitResponse.responseTypes.ERROR,
+                        message: 'Payment not ready. Please wait and try again.',
+                    };
+                }
+
+                setIsProcessing(true);
+                setError(null);
+
+                try {
+                    // Submit payment element (validates card)
+                    const { error: submitError } = await elements.submit();
+                    
+                    if (submitError) {
+                        setIsProcessing(false);
+                        console.log('[ZionPe] Submit error:', submitError);
+                        return {
+                            type: emitResponse.responseTypes.ERROR,
+                            message: submitError.message,
+                        };
+                    }
+
+                    // Get fresh billing data
+                    const billingAddr = billing.billingAddress || {};
+                    
+                    // Confirm payment
+                    const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
+                        elements,
+                        clientSecret,
+                        confirmParams: {
+                            return_url: window.location.origin + '/checkout/order-received/',
+                            payment_method_data: {
+                                billing_details: {
+                                    name: (billingAddr.first_name + ' ' + billingAddr.last_name).trim(),
+                                    email: billingAddr.email || '',
+                                    phone: billingAddr.phone || '',
+                                    address: {
+                                        line1: billingAddr.address_1 || '',
+                                        line2: billingAddr.address_2 || '',
+                                        city: billingAddr.city || '',
+                                        state: billingAddr.state || '',
+                                        postal_code: billingAddr.postcode || '',
+                                        country: billingAddr.country || '',
+                                    },
+                                },
+                            },
+                        },
+                        redirect: 'if_required',
+                    });
+
+                    if (confirmError) {
+                        setIsProcessing(false);
+                        console.log('[ZionPe] Confirm error:', confirmError);
+                        return {
+                            type: emitResponse.responseTypes.ERROR,
+                            message: confirmError.message,
+                        };
+                    }
+
+                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action')) {
+                        console.log('[ZionPe] Payment success:', paymentIntent.id);
+                        setIsProcessing(false);
+                        return {
+                            type: emitResponse.responseTypes.SUCCESS,
+                            meta: {
+                                paymentMethodData: {
+                                    zionpe_payment_intent_id: paymentIntent.id,
+                                },
+                            },
+                        };
+                    }
+
+                    setIsProcessing(false);
+                    return {
+                        type: emitResponse.responseTypes.ERROR,
+                        message: 'Payment could not be processed.',
+                    };
+
+                } catch (err) {
+                    console.error('[ZionPe] Payment error:', err);
+                    setIsProcessing(false);
+                    return {
+                        type: emitResponse.responseTypes.ERROR,
+                        message: err.message || 'An error occurred.',
+                    };
+                }
+            });
+
+            return () => unsubscribe();
+        }, [stripe, elements, clientSecret, billing.billingAddress, billingComplete, onPaymentSetup, emitResponse.responseTypes]);
+
+        // RENDER: Show message if billing not complete
+        if (!billingComplete) {
+            return createElement('div', {
+                style: {
+                    padding: '20px',
+                    backgroundColor: '#fef3c7',
+                    border: '1px solid #f59e0b',
+                    borderRadius: '8px',
+                    textAlign: 'center',
+                },
+            },
+                createElement('p', {
+                    style: {
+                        margin: '0 0 8px 0',
+                        fontWeight: '600',
+                        color: '#92400e',
+                        fontSize: '14px',
+                    },
+                }, '⚠️ Complete billing details first'),
+                createElement('p', {
+                    style: {
+                        margin: '0',
+                        color: '#a16207',
+                        fontSize: '13px',
+                    },
+                }, 'Missing: ' + missingFields.join(', '))
+            );
+        }
+
+        // RENDER: Loading state
+        if (isLoading) {
+            return createElement('div', {
+                style: {
+                    padding: '25px',
+                    textAlign: 'center',
+                    color: '#6b7280',
+                },
+            }, 'Loading payment form...');
+        }
+
+        // RENDER: Error state
+        if (error) {
+            return createElement('div', {
+                style: {
+                    padding: '15px',
+                    backgroundColor: '#fee2e2',
+                    border: '1px solid #fecaca',
+                    borderRadius: '6px',
+                    color: '#dc2626',
+                    fontSize: '14px',
+                },
+            }, error);
+        }
+
+        // RENDER: Payment element
+        return createElement('div', { className: 'zionpe-blocks-payment' },
+            createElement('div', {
+                id: 'zionpe-payment-element',
+                style: {
+                    padding: '10px 0',
+                    minHeight: '150px',
+                },
+            }),
+            isProcessing && createElement('div', {
+                style: {
+                    textAlign: 'center',
+                    padding: '15px',
+                    color: '#6b7280',
+                    backgroundColor: '#f3f4f6',
+                    borderRadius: '6px',
+                    marginTop: '10px',
+                },
+            }, '⏳ Processing payment...')
+        );
+    };
+
+    /**
+     * Label component
+     */
+    const ZionpeLabel = () => {
+        return createElement('span', {
+            style: { display: 'flex', alignItems: 'center', gap: '8px' },
+        }, decodeEntities(title));
+    };
+
+    /**
+     * Register payment method
+     */
+    registerPaymentMethod({
+        name: 'zionpe',
+        label: createElement(ZionpeLabel, null),
+        content: createElement(ZionpePaymentMethod, null),
+        edit: createElement('div', null, title),
+        canMakePayment: () => true,
+        ariaLabel: title,
+        supports: {
+            features: settings.supports || ['products'],
+        },
+    });
+
+})();

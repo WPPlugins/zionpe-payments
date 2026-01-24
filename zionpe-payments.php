@@ -1,0 +1,675 @@
+<?php
+/**
+ * Plugin Name: ZionPe Payments
+ * Plugin URI: https://zionpe.com/wordpress-plugin
+ * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
+ * Version: 1.7.6
+ * Author: ZionPe
+ * Author URI: https://zionpe.com
+ * Text Domain: zionpe-payments
+ * Domain Path: /languages
+ * Requires at least: 5.0
+ * Tested up to: 6.9
+ * Requires PHP: 7.4
+ * WC requires at least: 3.0
+ * WC tested up to: 9.5
+ * License: GPLv2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit; // Exit if accessed directly.
+}
+
+// Plugin constants
+define( 'ZIONPE_PAYMENTS_VERSION', '1.7.6' );
+define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
+define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
+
+/**
+ * Main ZionPe Payments Class
+ */
+if ( ! class_exists( 'Zionpe_Payments' ) ) {
+
+    class Zionpe_Payments {
+
+        /**
+         * Single instance of the class
+         * @var Zionpe_Payments
+         */
+        private static $instance = null;
+
+        /**
+         * Option names
+         */
+        const OPTION_GROUP = 'zionpe_payments';
+        const OPTION_API_BASE_URL = 'zionpe_api_base_url';
+        const OPTION_API_KEY = 'zionpe_api_key';
+        const OPTION_WC_ENABLED = 'zionpe_wc_enabled';
+        const OPTION_RETURN_URL = 'zionpe_return_url';
+        const OPTION_SUCCESS_MESSAGE = 'zionpe_success_message';
+
+        /**
+         * Get single instance
+         */
+        public static function get_instance() {
+            if ( null === self::$instance ) {
+                self::$instance = new self();
+            }
+            return self::$instance;
+        }
+
+        /**
+         * Constructor
+         */
+        public function __construct() {
+            // Admin hooks
+            add_action( 'admin_menu', array( $this, 'register_settings_page' ) );
+            add_action( 'admin_init', array( $this, 'register_settings' ) );
+            add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_scripts' ) );
+            add_action( 'wp_ajax_zionpe_verify_connection', array( $this, 'ajax_verify_connection' ) );
+            // Note: Auto-update handled by WordPress.org for hosted plugins
+
+            // Frontend hooks
+            add_action( 'wp_enqueue_scripts', array( $this, 'register_frontend_assets' ) );
+            add_shortcode( 'zionpe_payment', array( $this, 'render_payment_shortcode' ) );
+
+            // WooCommerce integration
+            add_action( 'plugins_loaded', array( $this, 'init_woocommerce_gateway' ) );
+            add_filter( 'woocommerce_payment_gateways', array( $this, 'add_woocommerce_gateway' ) );
+            
+            // WooCommerce Blocks integration
+            add_action( 'woocommerce_blocks_loaded', array( $this, 'register_blocks_support' ) );
+
+            // Declare WooCommerce HPOS compatibility
+            add_action( 'before_woocommerce_init', array( $this, 'declare_hpos_compatibility' ) );
+
+            // Plugin action links
+            add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( $this, 'plugin_action_links' ) );
+
+            // Admin notices
+            add_action( 'admin_notices', array( $this, 'admin_notices' ) );
+            
+            // Handle dismiss update notice
+            add_action( 'admin_init', array( $this, 'handle_dismiss_update' ) );
+        }
+
+        /**
+         * Register admin menu
+         */
+        public function register_settings_page() {
+            // Custom ZionPe icon (base64 encoded SVG - Yellow Z logo)
+            $icon_svg = 'data:image/svg+xml;base64,' . base64_encode( '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><g fill="#F5C518"><path d="M10.03,5.24c0,.02-.06,1.46-1.78,3.22H4.61c1.37-1.75,1.39-3.13,1.39-3.21l4.03-.01Z"/><path d="M15.26,5.24c0,.02-.08,2.09-3.01,4.29-3.44,2.59-3.48,5.12-3.48,5.23H4.74c.01-.13.16-2.14,3.01-4.28,3.44-2.59,3.48-5.13,3.48-5.23l4.03-.01Z"/><path d="M15.39,11.54c-1.37,1.75-1.39,3.14-1.39,3.22H9.97c.01-.11.12-1.52,1.78-3.22h3.64Z"/></g></svg>' );
+            
+            add_menu_page(
+                __( 'ZionPe Payments', 'zionpe-payments' ),
+                __( 'ZionPe', 'zionpe-payments' ),
+                'manage_options',
+                'zionpe-payments',
+                array( $this, 'render_settings_page' ),
+                $icon_svg,
+                56
+            );
+        }
+
+        /**
+         * Register settings
+         */
+        public function register_settings() {
+            register_setting( self::OPTION_GROUP, self::OPTION_API_BASE_URL, array(
+                'type' => 'string',
+                'sanitize_callback' => 'esc_url_raw',
+                'default' => 'https://zionpe.com/api',
+            ));
+
+            register_setting( self::OPTION_GROUP, self::OPTION_API_KEY, array(
+                'type' => 'string',
+                'sanitize_callback' => 'sanitize_text_field',
+                'default' => '',
+            ));
+
+            register_setting( self::OPTION_GROUP, self::OPTION_WC_ENABLED, array(
+                'type' => 'string',
+                'sanitize_callback' => 'sanitize_text_field',
+                'default' => 'yes',
+            ));
+
+            register_setting( self::OPTION_GROUP, self::OPTION_RETURN_URL, array(
+                'type' => 'string',
+                'sanitize_callback' => 'esc_url_raw',
+                'default' => '',
+            ));
+
+            register_setting( self::OPTION_GROUP, self::OPTION_SUCCESS_MESSAGE, array(
+                'type' => 'string',
+                'sanitize_callback' => 'sanitize_textarea_field',
+                'default' => 'Thank you for your payment! Your transaction has been completed successfully.',
+            ));
+        }
+
+        /**
+         * Enqueue admin scripts
+         */
+        public function enqueue_admin_scripts( $hook ) {
+            if ( 'toplevel_page_zionpe-payments' !== $hook ) {
+                return;
+            }
+
+            wp_enqueue_style( 'zionpe-admin', ZIONPE_PAYMENTS_PLUGIN_URL . 'assets/css/admin.css', array(), ZIONPE_PAYMENTS_VERSION );
+            wp_enqueue_script( 'zionpe-admin', ZIONPE_PAYMENTS_PLUGIN_URL . 'assets/js/admin.js', array( 'jquery' ), ZIONPE_PAYMENTS_VERSION, true );
+            wp_localize_script( 'zionpe-admin', 'zionpe_admin', array(
+                'ajax_url' => admin_url( 'admin-ajax.php' ),
+                'nonce' => wp_create_nonce( 'zionpe_admin_nonce' ),
+                'version' => ZIONPE_PAYMENTS_VERSION,
+                'site_url' => get_site_url(),
+            ));
+        }
+
+        /**
+         * AJAX: Verify connection
+         */
+        public function ajax_verify_connection() {
+            check_ajax_referer( 'zionpe_admin_nonce', 'nonce' );
+
+            if ( ! current_user_can( 'manage_options' ) ) {
+                wp_send_json_error( array( 'message' => 'Unauthorized' ) );
+            }
+
+            // Get from AJAX request first, then fallback to saved options
+            $api_base_url = isset( $_POST['api_base_url'] ) ? sanitize_text_field( wp_unslash( $_POST['api_base_url'] ) ) : '';
+            $api_key = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
+
+            // Fallback to saved options if not provided in request
+            if ( empty( $api_base_url ) ) {
+                $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+            }
+            if ( empty( $api_key ) ) {
+                $api_key = get_option( self::OPTION_API_KEY, '' );
+            }
+
+            // Trim whitespace
+            $api_base_url = trim( $api_base_url );
+            $api_key = trim( $api_key );
+
+            if ( empty( $api_key ) ) {
+                wp_send_json_error( array( 'message' => 'Please enter your ZionPe Site Key.' ) );
+            }
+
+            if ( empty( $api_base_url ) ) {
+                $api_base_url = 'https://zionpe.com/api';
+            }
+
+            // Test connection - send site URL for auto-registration
+            $url = rtrim( $api_base_url, '/' ) . '/wp/plugin/verify';
+            $response = wp_remote_post( $url, array(
+                'timeout' => 15,
+                'headers' => array( 'Content-Type' => 'application/json' ),
+                'body' => wp_json_encode( array( 
+                    'siteKey' => $api_key,
+                    'siteUrl' => get_site_url(),
+                    'pluginVersion' => ZIONPE_PAYMENTS_VERSION,
+                ) ),
+            ));
+
+            if ( is_wp_error( $response ) ) {
+                wp_send_json_error( array( 'message' => 'Connection failed: ' . $response->get_error_message() ) );
+            }
+
+            $body = json_decode( wp_remote_retrieve_body( $response ), true );
+
+            if ( ! empty( $body['success'] ) ) {
+                wp_send_json_success( array(
+                    'message' => 'Connection successful! Your ZionPe account is connected.',
+                    'account' => $body['account'] ?? '',
+                ));
+            } else {
+                wp_send_json_error( array( 
+                    'message' => $body['message'] ?? 'Invalid Site Key or connection failed.',
+                ) );
+            }
+        }
+
+
+        /**
+         * Admin notices
+         */
+        public function admin_notices() {
+            $screen = get_current_screen();
+            
+            // Show Site Key notice on plugin settings page
+            if ( $screen && 'toplevel_page_zionpe-payments' === $screen->id ) {
+                $api_key = get_option( self::OPTION_API_KEY, '' );
+                if ( empty( $api_key ) ) {
+                    echo '<div class="notice notice-warning"><p><strong>ZionPe:</strong> ' . esc_html__( 'Please enter your ZionPe Site Key to start accepting payments.', 'zionpe-payments' ) . '</p></div>';
+                }
+            }
+            
+            // Show update notice on all admin pages
+            $this->show_update_notice();
+        }
+
+        /**
+         * Show update available notice on dashboard
+         */
+        private function show_update_notice() {
+            // Only show to admins
+            if ( ! current_user_can( 'update_plugins' ) ) {
+                return;
+            }
+
+            // Check if user dismissed the notice
+            $dismissed_version = get_option( 'zionpe_dismissed_update', '' );
+            
+            // Get cached update info (cache for 12 hours)
+            $update_info = get_transient( 'zionpe_update_check' );
+            
+            if ( false === $update_info ) {
+                // Fetch update info from API
+                $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+                $response = wp_remote_get( 
+                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION,
+                    array( 'timeout' => 10 )
+                );
+                
+                if ( ! is_wp_error( $response ) ) {
+                    $body = json_decode( wp_remote_retrieve_body( $response ), true );
+                    if ( ! empty( $body['success'] ) ) {
+                        $update_info = array(
+                            'needs_update' => $body['needs_update'] ?? false,
+                            'new_version' => $body['current_version'] ?? '',
+                            'download_url' => $body['data']['download_url'] ?? '',
+                        );
+                        set_transient( 'zionpe_update_check', $update_info, 12 * HOUR_IN_SECONDS );
+                    }
+                }
+            }
+            
+            // Show notice if update is available
+            if ( ! empty( $update_info['needs_update'] ) && $update_info['new_version'] !== $dismissed_version ) {
+                $new_version = esc_html( $update_info['new_version'] );
+                $current_version = esc_html( ZIONPE_PAYMENTS_VERSION );
+                $settings_url = admin_url( 'admin.php?page=zionpe-payments' );
+                $dismiss_url = wp_nonce_url( admin_url( 'admin.php?page=zionpe-payments&zionpe_dismiss_update=' . $new_version ), 'zionpe_dismiss_update' );
+                
+                echo '<div class="notice notice-warning zionpe-update-notice" style="padding: 15px; border-left-color: #ff9500;">
+                    <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+                        <div style="background: linear-gradient(135deg, #ff9500 0%, #ff5e3a 100%); color: #fff; padding: 8px 15px; border-radius: 6px; font-weight: bold;">
+                            <span class="dashicons dashicons-update" style="font-size: 18px; vertical-align: middle; margin-right: 5px;"></span>
+                            ' . esc_html__( 'Update Available', 'zionpe-payments' ) . '
+                        </div>
+                        <div style="flex: 1;">
+                            <strong>ZionPe Payments ' . esc_html( $new_version ) . '</strong> ' . esc_html__( 'is available!', 'zionpe-payments' ) . ' 
+                            ' .
+                            /* translators: %s: Current plugin version number */
+                            sprintf( esc_html__( 'You are using version %s.', 'zionpe-payments' ), esc_html( $current_version ) ) . '
+                        </div>
+                        <div>
+                            <a href="' . esc_url( $settings_url ) . '" class="button button-primary" style="margin-right: 10px;">
+                                ' . esc_html__( 'Update Now', 'zionpe-payments' ) . '
+                            </a>
+                            <a href="' . esc_url( $dismiss_url ) . '" class="button button-secondary">
+                                ' . esc_html__( 'Dismiss', 'zionpe-payments' ) . '
+                            </a>
+                        </div>
+                    </div>
+                </div>';
+            }
+        }
+
+        /**
+         * Handle dismiss update notice
+         */
+        public function handle_dismiss_update() {
+            if ( isset( $_GET['zionpe_dismiss_update'] ) && isset( $_GET['_wpnonce'] ) ) {
+                if ( wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'zionpe_dismiss_update' ) && current_user_can( 'update_plugins' ) ) {
+                    $version = sanitize_text_field( wp_unslash( $_GET['zionpe_dismiss_update'] ) );
+                    update_option( 'zionpe_dismissed_update', $version );
+                    wp_safe_redirect( admin_url( 'admin.php?page=zionpe-payments' ) );
+                    exit;
+                }
+            }
+        }
+
+        /**
+         * Render settings page
+         */
+        public function render_settings_page() {
+            if ( ! current_user_can( 'manage_options' ) ) {
+                return;
+            }
+
+            $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+            $api_key = get_option( self::OPTION_API_KEY, '' );
+            $wc_enabled = get_option( self::OPTION_WC_ENABLED, 'yes' );
+            $return_url = get_option( self::OPTION_RETURN_URL, '' );
+            $success_message = get_option( self::OPTION_SUCCESS_MESSAGE, 'Thank you for your payment! Your transaction has been completed successfully.' );
+            $woo_active = class_exists( 'WooCommerce' );
+            ?>
+            <div class="wrap zionpe-settings-wrap">
+                <h1>
+                    <span class="dashicons dashicons-credit-card" style="font-size: 30px; margin-right: 10px;"></span>
+                    <?php esc_html_e( 'ZionPe Payments Settings', 'zionpe-payments' ); ?>
+                </h1>
+
+                <!-- Version Box -->
+                <div class="zionpe-status-box">
+                    <div class="zionpe-status-row">
+                        <div class="zionpe-status-item">
+                            <span class="dashicons dashicons-info-outline"></span>
+                            <strong><?php esc_html_e( 'Installed Version:', 'zionpe-payments' ); ?></strong>
+                            <span class="zionpe-version"><?php echo esc_html( ZIONPE_PAYMENTS_VERSION ); ?></span>
+                        </div>
+                        <div class="zionpe-status-item">
+                            <button type="button" id="zionpe-check-updates-btn" class="button button-secondary">
+                                <span class="dashicons dashicons-update" style="vertical-align: middle;"></span>
+                                <?php esc_html_e( 'Check for Updates', 'zionpe-payments' ); ?>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Update Available Alert (hidden by default) -->
+                <div id="zionpe-update-alert" class="zionpe-update-alert" style="display: none;">
+                    <div class="zionpe-update-content">
+                        <span class="dashicons dashicons-warning"></span>
+                        <div class="zionpe-update-text">
+                            <strong><?php esc_html_e( 'New Version Available!', 'zionpe-payments' ); ?></strong>
+                            <span id="zionpe-update-message"></span>
+                        </div>
+                        <a id="zionpe-update-link" href="<?php echo esc_url( admin_url( 'plugins.php' ) ); ?>" class="button button-primary">
+                            <?php esc_html_e( 'Update Now', 'zionpe-payments' ); ?>
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Connection Status Box -->
+                <div class="zionpe-connection-box" id="zionpe-connection-status">
+                    <?php if ( ! empty( $api_key ) ) : ?>
+                        <div class="zionpe-checking">
+                            <span class="spinner is-active" style="float: none;"></span>
+                            <?php esc_html_e( 'Verifying connection...', 'zionpe-payments' ); ?>
+                        </div>
+                    <?php else : ?>
+                        <div class="zionpe-not-configured">
+                            <span class="dashicons dashicons-warning"></span>
+                            <?php esc_html_e( 'Site Key not configured. Enter your ZionPe Site Key below.', 'zionpe-payments' ); ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+
+                <form method="post" action="options.php" id="zionpe-settings-form">
+                    <?php settings_fields( self::OPTION_GROUP ); ?>
+
+                    <!-- API Configuration -->
+                    <div class="zionpe-card">
+                        <h2>
+                            <span class="dashicons dashicons-admin-network"></span>
+                            <?php esc_html_e( 'API Configuration', 'zionpe-payments' ); ?>
+                        </h2>
+                        <table class="form-table">
+                            <tr>
+                                <th scope="row">
+                                    <label for="zionpe_api_base_url"><?php esc_html_e( 'ZionPe API Base URL', 'zionpe-payments' ); ?></label>
+                                </th>
+                                <td>
+                                    <input name="<?php echo esc_attr( self::OPTION_API_BASE_URL ); ?>" type="url" id="zionpe_api_base_url" value="<?php echo esc_attr( $api_base_url ); ?>" class="regular-text" placeholder="https://zionpe.com/api" />
+                                                        <p class="description"><?php esc_html_e( 'Default: https://zionpe.com/api', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    <label for="zionpe_api_key"><?php esc_html_e( 'ZionPe Site Key', 'zionpe-payments' ); ?></label>
+                                </th>
+                                <td>
+                                    <input name="<?php echo esc_attr( self::OPTION_API_KEY ); ?>" type="text" id="zionpe_api_key" value="<?php echo esc_attr( $api_key ); ?>" class="regular-text" placeholder="zionpe_xxxxxxxxxxxxxxxx" />
+                                    <button type="button" id="zionpe-verify-btn" class="button button-secondary">
+                                        <span class="dashicons dashicons-yes-alt" style="vertical-align: middle;"></span>
+                                        <?php esc_html_e( 'Verify Connection', 'zionpe-payments' ); ?>
+                                    </button>
+                                    <p class="description"><?php esc_html_e( 'Get your Site Key from your ZionPe dashboard → WP Plugin page.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+
+                    <!-- WooCommerce Settings -->
+                    <?php if ( $woo_active ) : ?>
+                    <div class="zionpe-card">
+                        <h2>
+                            <span class="dashicons dashicons-cart"></span>
+                            <?php esc_html_e( 'WooCommerce Settings', 'zionpe-payments' ); ?>
+                        </h2>
+                        <table class="form-table">
+                            <tr>
+                                <th scope="row"><?php esc_html_e( 'Enable on Checkout', 'zionpe-payments' ); ?></th>
+                                <td>
+                                    <label class="zionpe-toggle">
+                                        <input type="checkbox" name="<?php echo esc_attr( self::OPTION_WC_ENABLED ); ?>" value="yes" <?php checked( $wc_enabled, 'yes' ); ?> />
+                                        <span class="zionpe-toggle-slider"></span>
+                                    </label>
+                                    <span class="zionpe-toggle-label">
+                                        <?php esc_html_e( 'Show ZionPe as payment option on WooCommerce checkout page', 'zionpe-payments' ); ?>
+                                    </span>
+                                    <p class="description"><?php esc_html_e( 'When enabled, customers can pay with Credit/Debit Card at checkout.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+                    <?php else : ?>
+                    <div class="zionpe-card zionpe-card-disabled">
+                        <h2>
+                            <span class="dashicons dashicons-cart"></span>
+                            <?php esc_html_e( 'WooCommerce Settings', 'zionpe-payments' ); ?>
+                        </h2>
+                        <p class="zionpe-notice-info">
+                            <span class="dashicons dashicons-info"></span>
+                            <?php esc_html_e( 'WooCommerce is not installed. Install WooCommerce to enable checkout integration.', 'zionpe-payments' ); ?>
+                        </p>
+                    </div>
+                    <?php endif; ?>
+
+                    <!-- Payment Settings -->
+                    <div class="zionpe-card">
+                        <h2>
+                            <span class="dashicons dashicons-admin-settings"></span>
+                            <?php esc_html_e( 'Payment Settings', 'zionpe-payments' ); ?>
+                        </h2>
+                        <table class="form-table">
+                            <tr>
+                                <th scope="row">
+                                    <label for="zionpe_return_url"><?php esc_html_e( 'Return URL After Payment', 'zionpe-payments' ); ?></label>
+                                </th>
+                                <td>
+                                    <input name="<?php echo esc_attr( self::OPTION_RETURN_URL ); ?>" type="url" id="zionpe_return_url" value="<?php echo esc_attr( $return_url ); ?>" class="regular-text" placeholder="<?php echo esc_attr( home_url( '/thank-you/' ) ); ?>" />
+                                    <p class="description"><?php esc_html_e( 'URL to redirect customers after successful payment (for shortcode payments). Leave empty to stay on same page.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    <label for="zionpe_success_message"><?php esc_html_e( 'Success Message', 'zionpe-payments' ); ?></label>
+                                </th>
+                                <td>
+                                    <textarea name="<?php echo esc_attr( self::OPTION_SUCCESS_MESSAGE ); ?>" id="zionpe_success_message" class="large-text" rows="3"><?php echo esc_textarea( $success_message ); ?></textarea>
+                                    <p class="description"><?php esc_html_e( 'Message shown to customers after successful payment.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+
+                    <?php submit_button( __( 'Save Settings', 'zionpe-payments' ), 'primary large', 'submit', true ); ?>
+                </form>
+
+                <!-- Shortcode Usage -->
+                <div class="zionpe-card">
+                    <h2>
+                        <span class="dashicons dashicons-shortcode"></span>
+                        <?php esc_html_e( 'Shortcode Usage', 'zionpe-payments' ); ?>
+                    </h2>
+                    <p><?php esc_html_e( 'Use shortcodes to add payment forms to any page or post:', 'zionpe-payments' ); ?></p>
+                    <div class="zionpe-code-box">
+                        <code>[zionpe_payment amount="100" currency="GBP" description="Product Name"]</code>
+                    </div>
+                    <h4><?php esc_html_e( 'Parameters:', 'zionpe-payments' ); ?></h4>
+                    <ul>
+                        <li><strong>amount</strong> - <?php esc_html_e( 'Payment amount (e.g., 100 = £100)', 'zionpe-payments' ); ?></li>
+                        <li><strong>currency</strong> - <?php esc_html_e( 'Currency code: GBP, USD, EUR (default: GBP)', 'zionpe-payments' ); ?></li>
+                        <li><strong>description</strong> - <?php esc_html_e( 'Payment description', 'zionpe-payments' ); ?></li>
+                    </ul>
+                </div>
+
+                <!-- Help & Support -->
+                <div class="zionpe-card">
+                    <h2>
+                        <span class="dashicons dashicons-sos"></span>
+                        <?php esc_html_e( 'Help & Support', 'zionpe-payments' ); ?>
+                    </h2>
+                    <p>
+                        <?php esc_html_e( 'Need help? Visit your', 'zionpe-payments' ); ?>
+                        <a href="https://zionpe.com/dashboard" target="_blank"><?php esc_html_e( 'ZionPe Dashboard', 'zionpe-payments' ); ?></a>
+                        <?php esc_html_e( 'or contact support.', 'zionpe-payments' ); ?>
+                    </p>
+                </div>
+            </div>
+            <?php
+        }
+
+        /**
+         * Register frontend assets
+         */
+        public function register_frontend_assets() {
+            // Stripe.js
+            wp_register_script( 'stripe-js', 'https://js.stripe.com/v3/', array(), '3.0', true );
+
+            // Shortcode payment handler
+            wp_register_script( 'zionpe-payments', ZIONPE_PAYMENTS_PLUGIN_URL . 'assets/js/zionpe-payments.js', array( 'stripe-js' ), ZIONPE_PAYMENTS_VERSION, true );
+
+            // Global config for shortcode
+            wp_localize_script( 'zionpe-payments', 'ZionpePaymentsConfig', array(
+                'apiBaseUrl' => get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' ),
+                'siteKey' => get_option( self::OPTION_API_KEY, '' ),
+                'returnUrl' => get_option( self::OPTION_RETURN_URL, '' ),
+                'successMessage' => get_option( self::OPTION_SUCCESS_MESSAGE, 'Thank you for your payment!' ),
+            ));
+        }
+
+        /**
+         * Render payment shortcode
+         */
+        public function render_payment_shortcode( $atts ) {
+            $atts = shortcode_atts( array(
+                'amount' => '',
+                'currency' => 'GBP',
+                'description' => '',
+            ), $atts, 'zionpe_payment' );
+
+            if ( empty( $atts['amount'] ) ) {
+                return '<p class="zionpe-error">' . esc_html__( 'ZionPe: Please provide an amount.', 'zionpe-payments' ) . '</p>';
+            }
+
+            wp_enqueue_script( 'stripe-js' );
+            wp_enqueue_script( 'zionpe-payments' );
+
+            $container_id = 'zionpe-payment-form-' . wp_generate_uuid4();
+            $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+            $api_key = get_option( self::OPTION_API_KEY, '' );
+            $return_url = get_option( self::OPTION_RETURN_URL, '' );
+
+            ob_start();
+            ?>
+            <div class="zionpe-payment-wrapper" style="max-width: 400px; margin: 20px 0;">
+                <div id="<?php echo esc_attr( $container_id ); ?>" class="zionpe-payment-form"
+                    data-zionpe-mode="checkout"
+                    data-zionpe-amount="<?php echo esc_attr( floatval( $atts['amount'] ) ); ?>"
+                    data-zionpe-currency="<?php echo esc_attr( strtoupper( sanitize_text_field( $atts['currency'] ) ) ); ?>"
+                    data-zionpe-description="<?php echo esc_attr( sanitize_text_field( $atts['description'] ) ); ?>"
+                    data-zionpe-api-base="<?php echo esc_attr( $api_base_url ); ?>"
+                    data-zionpe-api-key="<?php echo esc_attr( $api_key ); ?>"
+                    data-zionpe-return-url="<?php echo esc_attr( $return_url ); ?>"
+                    style="padding: 15px; border: 1px solid #ddd; border-radius: 8px; background: #fafafa;">
+                </div>
+                <div class="zionpe-payment-messages" id="<?php echo esc_attr( $container_id ); ?>-messages" style="margin-top: 10px;"></div>
+            </div>
+            <?php
+            return ob_get_clean();
+        }
+
+        /**
+         * Initialize WooCommerce gateway
+         */
+        public function init_woocommerce_gateway() {
+            if ( ! class_exists( 'WooCommerce' ) ) {
+                return;
+            }
+
+            // Always load gateway class - let WooCommerce handle enable/disable
+            if ( file_exists( ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-wc-gateway.php' ) ) {
+                require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-wc-gateway.php';
+            }
+        }
+
+        /**
+         * Add WooCommerce gateway
+         */
+        public function add_woocommerce_gateway( $gateways ) {
+            // Check main plugin toggle - accept 'yes', '1', or true
+            $wc_enabled = get_option( self::OPTION_WC_ENABLED, 'yes' );
+            $is_enabled = in_array( $wc_enabled, array( 'yes', '1', 1, true, 'true', 'on' ), true ) || $wc_enabled === true;
+            
+            if ( $is_enabled && class_exists( 'Zionpe_WC_Gateway' ) ) {
+                $gateways[] = 'Zionpe_WC_Gateway';
+            }
+            return $gateways;
+        }
+
+        /**
+         * Declare HPOS and Cart/Checkout Blocks compatibility
+         */
+        public function declare_hpos_compatibility() {
+            if ( class_exists( '\Automattic\WooCommerce\Utilities\FeaturesUtil' ) ) {
+                // HPOS compatibility
+                \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
+                // Cart/Checkout Blocks compatibility
+                \Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'cart_checkout_blocks', __FILE__, true );
+            }
+        }
+
+        /**
+         * Plugin action links
+         */
+        public function plugin_action_links( $links ) {
+            $settings_link = '<a href="' . esc_url( admin_url( 'admin.php?page=zionpe-payments' ) ) . '">' . esc_html__( 'Settings', 'zionpe-payments' ) . '</a>';
+            array_unshift( $links, $settings_link );
+            return $links;
+        }
+
+        /**
+         * Register WooCommerce Blocks support
+         * This is REQUIRED for checkout using WooCommerce Blocks
+         */
+        public function register_blocks_support() {
+            if ( ! class_exists( 'Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType' ) ) {
+                return;
+            }
+
+            // Include the Blocks support class
+            require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-blocks-support.php';
+
+            // Register our payment method with WooCommerce Blocks
+            add_action(
+                'woocommerce_blocks_payment_method_type_registration',
+                function( $payment_method_registry ) {
+                    $payment_method_registry->register( new Zionpe_WC_Gateway_Blocks_Support() );
+                }
+            );
+        }
+    }
+}
+
+/**
+ * Initialize plugin
+ */
+function zionpe_payments_init() {
+    return Zionpe_Payments::get_instance();
+}
+
+zionpe_payments_init();
