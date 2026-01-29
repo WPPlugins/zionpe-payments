@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/wordpress-plugin
  * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.8.0
+ * Version: 1.8.1
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.8.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.8.1' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -68,7 +68,10 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             add_action( 'admin_init', array( $this, 'register_settings' ) );
             add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_scripts' ) );
             add_action( 'wp_ajax_zionpe_verify_connection', array( $this, 'ajax_verify_connection' ) );
-            // Note: Auto-update handled by WordPress.org for hosted plugins
+            
+            // Custom update checker - checks ZionPe server for updates
+            add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check_for_plugin_update' ) );
+            add_filter( 'plugins_api', array( $this, 'plugin_info' ), 20, 3 );
 
             // Frontend hooks
             add_action( 'wp_enqueue_scripts', array( $this, 'register_frontend_assets' ) );
@@ -328,6 +331,129 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     exit;
                 }
             }
+        }
+
+        /**
+         * Check for plugin updates from ZionPe server
+         * This allows us to push updates faster than WordPress.org review process
+         *
+         * @param object $transient The update_plugins transient.
+         * @return object Modified transient with our update info.
+         */
+        public function check_for_plugin_update( $transient ) {
+            if ( empty( $transient->checked ) ) {
+                return $transient;
+            }
+
+            // Get remote version info (cached for 6 hours)
+            $remote_info = get_transient( 'zionpe_update_info' );
+            
+            if ( false === $remote_info ) {
+                $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+                $response = wp_remote_get(
+                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION,
+                    array( 'timeout' => 10 )
+                );
+
+                if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+                    return $transient;
+                }
+
+                $body = json_decode( wp_remote_retrieve_body( $response ), true );
+                
+                if ( empty( $body['success'] ) || empty( $body['data'] ) ) {
+                    return $transient;
+                }
+
+                $remote_info = $body['data'];
+                set_transient( 'zionpe_update_info', $remote_info, 6 * HOUR_IN_SECONDS );
+            }
+
+            // Compare versions
+            $remote_version = isset( $remote_info['version'] ) ? $remote_info['version'] : '0.0.0';
+            
+            if ( version_compare( ZIONPE_PAYMENTS_VERSION, $remote_version, '<' ) ) {
+                $plugin_file = plugin_basename( __FILE__ );
+                
+                $transient->response[ $plugin_file ] = (object) array(
+                    'slug'        => 'zionpe-payments',
+                    'plugin'      => $plugin_file,
+                    'new_version' => $remote_version,
+                    'url'         => isset( $remote_info['homepage'] ) ? $remote_info['homepage'] : 'https://zionpe.com',
+                    'package'     => isset( $remote_info['download_url'] ) ? $remote_info['download_url'] : '',
+                    'icons'       => array(
+                        '1x' => 'https://zionpe.com/ZionPe%20icon.jpg',
+                        '2x' => 'https://zionpe.com/ZionPe%20icon.jpg',
+                    ),
+                    'banners'     => array(),
+                    'tested'      => isset( $remote_info['tested'] ) ? $remote_info['tested'] : '',
+                    'requires'    => isset( $remote_info['requires'] ) ? $remote_info['requires'] : '',
+                    'requires_php'=> isset( $remote_info['requires_php'] ) ? $remote_info['requires_php'] : '',
+                );
+            }
+
+            return $transient;
+        }
+
+        /**
+         * Plugin information for the update details popup
+         *
+         * @param false|object|array $result The result object or array.
+         * @param string            $action The type of information being requested.
+         * @param object            $args   Plugin API arguments.
+         * @return false|object Plugin info or false.
+         */
+        public function plugin_info( $result, $action, $args ) {
+            if ( 'plugin_information' !== $action ) {
+                return $result;
+            }
+
+            if ( 'zionpe-payments' !== $args->slug ) {
+                return $result;
+            }
+
+            // Get remote version info
+            $remote_info = get_transient( 'zionpe_update_info' );
+            
+            if ( false === $remote_info ) {
+                $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+                $response = wp_remote_get(
+                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION,
+                    array( 'timeout' => 10 )
+                );
+
+                if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
+                    return $result;
+                }
+
+                $body = json_decode( wp_remote_retrieve_body( $response ), true );
+                
+                if ( empty( $body['success'] ) || empty( $body['data'] ) ) {
+                    return $result;
+                }
+
+                $remote_info = $body['data'];
+                set_transient( 'zionpe_update_info', $remote_info, 6 * HOUR_IN_SECONDS );
+            }
+
+            return (object) array(
+                'name'          => isset( $remote_info['name'] ) ? $remote_info['name'] : 'ZionPe Payments',
+                'slug'          => 'zionpe-payments',
+                'version'       => isset( $remote_info['version'] ) ? $remote_info['version'] : ZIONPE_PAYMENTS_VERSION,
+                'author'        => isset( $remote_info['author'] ) ? $remote_info['author'] : '<a href="https://zionpe.com">ZionPe</a>',
+                'homepage'      => isset( $remote_info['homepage'] ) ? $remote_info['homepage'] : 'https://zionpe.com',
+                'requires'      => isset( $remote_info['requires'] ) ? $remote_info['requires'] : '5.0',
+                'tested'        => isset( $remote_info['tested'] ) ? $remote_info['tested'] : '6.9',
+                'requires_php'  => isset( $remote_info['requires_php'] ) ? $remote_info['requires_php'] : '7.4',
+                'downloaded'    => isset( $remote_info['downloaded'] ) ? $remote_info['downloaded'] : 100,
+                'last_updated'  => isset( $remote_info['last_updated'] ) ? $remote_info['last_updated'] : gmdate( 'Y-m-d' ),
+                'sections'      => array(
+                    'description'  => isset( $remote_info['description'] ) ? $remote_info['description'] : '',
+                    'installation' => isset( $remote_info['installation'] ) ? $remote_info['installation'] : '',
+                    'changelog'    => isset( $remote_info['changelog'] ) ? $remote_info['changelog'] : '',
+                ),
+                'download_link' => isset( $remote_info['download_url'] ) ? $remote_info['download_url'] : '',
+            );
         }
 
         /**
