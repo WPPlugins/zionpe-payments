@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/wordpress-plugin
  * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.8.1
+ * Version: 1.8.3
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.8.1' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.8.3' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -70,8 +70,13 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             add_action( 'wp_ajax_zionpe_verify_connection', array( $this, 'ajax_verify_connection' ) );
             
             // Custom update checker - checks ZionPe server for updates
-            add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check_for_plugin_update' ) );
+            // Priority 99 to run AFTER WordPress.org checks
+            add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check_for_plugin_update' ), 99 );
+            add_filter( 'site_transient_update_plugins', array( $this, 'check_for_plugin_update' ), 99 );
             add_filter( 'plugins_api', array( $this, 'plugin_info' ), 20, 3 );
+            
+            // Clear stale update cache on admin init
+            add_action( 'admin_init', array( $this, 'maybe_clear_update_cache' ) );
 
             // Frontend hooks
             add_action( 'wp_enqueue_scripts', array( $this, 'register_frontend_assets' ) );
@@ -334,8 +339,47 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         }
 
         /**
+         * Clear stale update cache if WordPress.org version doesn't match ZionPe server
+         * This ensures our version always takes precedence
+         */
+        public function maybe_clear_update_cache() {
+            // Only run once per page load
+            static $checked = false;
+            if ( $checked ) {
+                return;
+            }
+            $checked = true;
+            
+            // Check if we need to clear the cache
+            $update_plugins = get_site_transient( 'update_plugins' );
+            if ( ! $update_plugins ) {
+                return;
+            }
+            
+            $plugin_file = plugin_basename( __FILE__ );
+            
+            // If WordPress thinks there's an update but our server disagrees, clear cache
+            if ( isset( $update_plugins->response[ $plugin_file ] ) ) {
+                $wp_version = $update_plugins->response[ $plugin_file ]->new_version ?? '';
+                
+                // Get our server version
+                $remote_info = get_transient( 'zionpe_update_info' );
+                $our_version = $remote_info['version'] ?? ZIONPE_PAYMENTS_VERSION;
+                
+                // If versions don't match, we have stale data
+                if ( $wp_version !== $our_version && $wp_version !== '' ) {
+                    // Delete our cache to force refresh
+                    delete_transient( 'zionpe_update_info' );
+                    // Delete WordPress update cache
+                    delete_site_transient( 'update_plugins' );
+                }
+            }
+        }
+
+        /**
          * Check for plugin updates from ZionPe server
          * This allows us to push updates faster than WordPress.org review process
+         * IMPORTANT: This OVERRIDES WordPress.org updates to ensure correct version shows
          *
          * @param object $transient The update_plugins transient.
          * @return object Modified transient with our update info.
@@ -345,13 +389,15 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 return $transient;
             }
 
-            // Get remote version info (cached for 6 hours)
+            $plugin_file = plugin_basename( __FILE__ );
+
+            // Get remote version info (cached for 1 hour only)
             $remote_info = get_transient( 'zionpe_update_info' );
             
             if ( false === $remote_info ) {
                 $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
                 $response = wp_remote_get(
-                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION,
+                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION . '&t=' . time(),
                     array( 'timeout' => 10 )
                 );
 
@@ -366,15 +412,20 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 }
 
                 $remote_info = $body['data'];
-                set_transient( 'zionpe_update_info', $remote_info, 6 * HOUR_IN_SECONDS );
+                set_transient( 'zionpe_update_info', $remote_info, HOUR_IN_SECONDS ); // 1 hour cache
             }
 
-            // Compare versions
+            // Get the ZionPe server version (this is the authoritative source)
             $remote_version = isset( $remote_info['version'] ) ? $remote_info['version'] : '0.0.0';
             
+            // ALWAYS remove any WordPress.org update for this plugin first
+            // This ensures our version takes precedence
+            if ( isset( $transient->response[ $plugin_file ] ) ) {
+                unset( $transient->response[ $plugin_file ] );
+            }
+            
+            // Only show update if ZionPe server has a newer version
             if ( version_compare( ZIONPE_PAYMENTS_VERSION, $remote_version, '<' ) ) {
-                $plugin_file = plugin_basename( __FILE__ );
-                
                 $transient->response[ $plugin_file ] = (object) array(
                     'slug'        => 'zionpe-payments',
                     'plugin'      => $plugin_file,
@@ -389,6 +440,18 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     'tested'      => isset( $remote_info['tested'] ) ? $remote_info['tested'] : '',
                     'requires'    => isset( $remote_info['requires'] ) ? $remote_info['requires'] : '',
                     'requires_php'=> isset( $remote_info['requires_php'] ) ? $remote_info['requires_php'] : '',
+                );
+            } else {
+                // No update needed - make sure plugin is in no_update list
+                if ( ! isset( $transient->no_update ) ) {
+                    $transient->no_update = array();
+                }
+                $transient->no_update[ $plugin_file ] = (object) array(
+                    'slug'        => 'zionpe-payments',
+                    'plugin'      => $plugin_file,
+                    'new_version' => ZIONPE_PAYMENTS_VERSION,
+                    'url'         => 'https://zionpe.com',
+                    'package'     => '',
                 );
             }
 
