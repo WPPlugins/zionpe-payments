@@ -38,137 +38,6 @@
     };
 
     /**
-     * Redirect Return Handler Component
-     */
-    const RedirectReturnHandler = () => {
-        const [status, setStatus] = useState('checking');
-        const [message, setMessage] = useState('Verifying your payment...');
-        
-        useEffect(() => {
-            const redirectInfo = checkRedirectReturn();
-            if (!redirectInfo) {
-                setStatus('none');
-                return;
-            }
-            
-            console.log('[ZionPe] Processing redirect return:', redirectInfo.paymentIntent);
-            
-            if (redirectInfo.redirectStatus === 'failed') {
-                setStatus('failed');
-                setMessage('Your bank payment was declined. Please try again with a different payment method.');
-                cleanupUrl();
-                return;
-            }
-            
-            // Get config and verify payment
-            const apiUrl = (settings.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
-            
-            fetch(apiUrl + '/wp/checkout/get-config', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ siteKey: settings.site_key || '' }),
-            })
-            .then(res => res.json())
-            .then(async (config) => {
-                if (!config.success) {
-                    throw new Error('Failed to get config');
-                }
-                
-                const stripeInstance = window.Stripe(config.publishableKey, {
-                    stripeAccount: config.connectedAccountId,
-                });
-                
-                const { paymentIntent, error } = await stripeInstance.retrievePaymentIntent(redirectInfo.clientSecret);
-                
-                if (error) {
-                    setStatus('failed');
-                    setMessage(error.message || 'Failed to verify payment');
-                    cleanupUrl();
-                    return;
-                }
-                
-                console.log('[ZionPe] Payment intent status:', paymentIntent.status);
-                
-                if (paymentIntent.status === 'succeeded') {
-                    setStatus('succeeded');
-                    setMessage('Payment confirmed! Creating your order...');
-                    
-                    // Store the payment intent ID for the form
-                    window.zionpeRedirectPaymentIntentId = paymentIntent.id;
-                    
-                    // Clean URL and reload to let WooCommerce handle the order
-                    cleanupUrl();
-                    
-                    // Submit checkout programmatically
-                    setTimeout(() => {
-                        const placeOrderBtn = document.querySelector('.wc-block-components-checkout-place-order-button');
-                        if (placeOrderBtn) {
-                            placeOrderBtn.click();
-                        }
-                    }, 500);
-                } else if (paymentIntent.status === 'processing') {
-                    setStatus('processing');
-                    setMessage('Your bank is still processing the payment. This may take a few moments. Please wait or refresh the page.');
-                    cleanupUrl();
-                } else if (paymentIntent.status === 'requires_payment_method') {
-                    // User cancelled at bank or payment method failed
-                    setStatus('failed');
-                    setMessage('Payment was cancelled or declined by your bank. Please try again or use a different payment method.');
-                    cleanupUrl();
-                } else if (paymentIntent.status === 'canceled') {
-                    setStatus('failed');
-                    setMessage('Payment was cancelled. Please try again.');
-                    cleanupUrl();
-                } else {
-                    setStatus('failed');
-                    setMessage('Payment was not completed. Please try again or use a different payment method.');
-                    cleanupUrl();
-                }
-            })
-            .catch(err => {
-                console.error('[ZionPe] Redirect verification error:', err);
-                setStatus('failed');
-                setMessage('Unable to verify payment. Please contact support.');
-                cleanupUrl();
-            });
-        }, []);
-        
-        const cleanupUrl = () => {
-            const cleanUrl = window.location.href.split('?')[0];
-            if (window.history && window.history.replaceState) {
-                window.history.replaceState({}, document.title, cleanUrl);
-            }
-        };
-        
-        if (status === 'none' || status === 'checking') {
-            return null;
-        }
-        
-        const styles = {
-            succeeded: { bg: '#e8f5e9', border: '#4caf50', color: '#2e7d32' },
-            processing: { bg: '#fff3e0', border: '#ff9800', color: '#e65100' },
-            failed: { bg: '#ffebee', border: '#f44336', color: '#c62828' },
-        };
-        
-        const style = styles[status] || styles.failed;
-        
-        return createElement('div', {
-            style: {
-                background: style.bg,
-                border: '1px solid ' + style.border,
-                borderRadius: '8px',
-                padding: '20px',
-                marginBottom: '20px',
-                textAlign: 'center',
-            },
-        },
-            createElement('p', {
-                style: { margin: '0', fontWeight: '600', color: style.color },
-            }, status === 'succeeded' ? '✓ ' : status === 'processing' ? '⏳ ' : '✗ ', message)
-        );
-    };
-
-    /**
      * Check if billing address is complete
      */
     const isBillingComplete = (billingAddress) => {
@@ -210,8 +79,8 @@
      * ZionPe Payment Component
      */
     const ZionpePaymentMethod = (props) => {
-        const { eventRegistration, emitResponse, billing } = props;
-        const { onPaymentSetup } = eventRegistration;
+        const { eventRegistration, emitResponse, billing } = props || {};
+        const { onPaymentSetup } = eventRegistration || {};
         
         const [stripe, setStripe] = useState(null);
         const [elements, setElements] = useState(null);
@@ -222,11 +91,95 @@
         const [isProcessing, setIsProcessing] = useState(false);
         const [isPaymentReady, setIsPaymentReady] = useState(false);
         const [redirectPaymentIntent, setRedirectPaymentIntent] = useState(null);
+        const [redirectStatus, setRedirectStatus] = useState('none');
+        const [redirectMessage, setRedirectMessage] = useState('');
 
         // Check for redirect return on mount
         useEffect(() => {
+            // First check for already processed redirect
             if (window.zionpeRedirectPaymentIntentId) {
                 setRedirectPaymentIntent(window.zionpeRedirectPaymentIntentId);
+                return;
+            }
+            
+            // Check URL for redirect params
+            const redirectInfo = checkRedirectReturn();
+            if (!redirectInfo) {
+                return;
+            }
+            
+            console.log('[ZionPe] Processing redirect return:', redirectInfo.paymentIntent);
+            setRedirectStatus('checking');
+            setRedirectMessage('Verifying your payment...');
+            
+            if (redirectInfo.redirectStatus === 'failed') {
+                setRedirectStatus('failed');
+                setRedirectMessage('Your bank payment was declined. Please try again with a different payment method.');
+                cleanupUrl();
+                return;
+            }
+            
+            // Get config and verify payment
+            const apiUrl = (settings.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
+            
+            fetch(apiUrl + '/wp/checkout/get-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ siteKey: settings.site_key || '' }),
+            })
+            .then(res => res.json())
+            .then(async (config) => {
+                if (!config.success) {
+                    throw new Error('Failed to get config');
+                }
+                
+                const stripeInstance = window.Stripe(config.publishableKey, {
+                    stripeAccount: config.connectedAccountId,
+                });
+                
+                const { paymentIntent, error: piError } = await stripeInstance.retrievePaymentIntent(redirectInfo.clientSecret);
+                
+                if (piError) {
+                    setRedirectStatus('failed');
+                    setRedirectMessage(piError.message || 'Failed to verify payment');
+                    cleanupUrl();
+                    return;
+                }
+                
+                console.log('[ZionPe] Payment intent status:', paymentIntent.status);
+                
+                if (paymentIntent.status === 'succeeded') {
+                    setRedirectStatus('succeeded');
+                    setRedirectMessage('Payment confirmed! Click "Place Order" to complete.');
+                    window.zionpeRedirectPaymentIntentId = paymentIntent.id;
+                    setRedirectPaymentIntent(paymentIntent.id);
+                    cleanupUrl();
+                } else if (paymentIntent.status === 'processing') {
+                    setRedirectStatus('processing');
+                    setRedirectMessage('Your bank is still processing the payment. Please wait or refresh.');
+                    cleanupUrl();
+                } else if (paymentIntent.status === 'requires_payment_method' || paymentIntent.status === 'canceled') {
+                    setRedirectStatus('failed');
+                    setRedirectMessage('Payment was cancelled or declined. Please try again.');
+                    cleanupUrl();
+                } else {
+                    setRedirectStatus('failed');
+                    setRedirectMessage('Payment was not completed. Please try again.');
+                    cleanupUrl();
+                }
+            })
+            .catch(err => {
+                console.error('[ZionPe] Redirect verification error:', err);
+                setRedirectStatus('failed');
+                setRedirectMessage('Unable to verify payment. Please try again.');
+                cleanupUrl();
+            });
+            
+            function cleanupUrl() {
+                const cleanUrl = window.location.href.split('?')[0];
+                if (window.history && window.history.replaceState) {
+                    window.history.replaceState({}, document.title, cleanUrl);
+                }
             }
         }, []);
 
@@ -505,6 +458,31 @@
             return () => unsubscribe();
         }, [stripe, elements, clientSecret, billing.billingAddress, billingComplete, onPaymentSetup, emitResponse.responseTypes, redirectPaymentIntent]);
 
+        // RENDER: Redirect status message (checking, failed, processing)
+        if (redirectStatus !== 'none' && !redirectPaymentIntent) {
+            const statusStyles = {
+                checking: { bg: '#fff3e0', border: '#ff9800', color: '#e65100' },
+                succeeded: { bg: '#e8f5e9', border: '#4caf50', color: '#2e7d32' },
+                processing: { bg: '#fff3e0', border: '#ff9800', color: '#e65100' },
+                failed: { bg: '#ffebee', border: '#f44336', color: '#c62828' },
+            };
+            const style = statusStyles[redirectStatus] || statusStyles.failed;
+            
+            return createElement('div', {
+                style: {
+                    padding: '20px',
+                    backgroundColor: style.bg,
+                    border: '1px solid ' + style.border,
+                    borderRadius: '8px',
+                    textAlign: 'center',
+                },
+            },
+                createElement('p', {
+                    style: { margin: '0', fontWeight: '600', color: style.color, fontSize: '14px' },
+                }, redirectMessage)
+            );
+        }
+
         // RENDER: If we have a redirect payment intent, show success
         if (redirectPaymentIntent) {
             return createElement('div', {
@@ -613,23 +591,12 @@
     };
 
     /**
-     * Combined Payment Content with Redirect Handler
-     * Must pass all props to ZionpePaymentMethod for WooCommerce Blocks integration
-     */
-    const ZionpePaymentContent = (props) => {
-        return createElement('div', null,
-            createElement(RedirectReturnHandler, null),
-            createElement(ZionpePaymentMethod, { ...props })
-        );
-    };
-
-    /**
      * Register payment method
      */
     registerPaymentMethod({
         name: 'zionpe',
         label: createElement(ZionpeLabel, null),
-        content: (props) => createElement(ZionpePaymentContent, props),
+        content: createElement(ZionpePaymentMethod, null),
         edit: createElement('div', null, title),
         canMakePayment: () => true,
         ariaLabel: title,
