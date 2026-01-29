@@ -141,15 +141,60 @@
 
     /**
      * Reset state for re-initialization
+     * Note: We preserve clientSecret to avoid creating duplicate PaymentIntents
      */
     resetState: function() {
-      console.log('[ZionPe] Resetting state');
+      console.log('[ZionPe] Resetting state (preserving PaymentIntent)');
       this.isReady = false;
       this.isSettingUp = false;
       this.paymentElement = null;
       this.elements = null;
       this.stripe = null;
-      this.clientSecret = null;
+      // Don't reset clientSecret - we want to reuse the same PaymentIntent
+      // this.clientSecret = null;
+    },
+    
+    /**
+     * Get cached PaymentIntent from sessionStorage
+     */
+    getCachedPaymentIntent: function(amount) {
+      try {
+        var cached = sessionStorage.getItem('zionpe_payment_intent');
+        if (!cached) return null;
+        
+        var data = JSON.parse(cached);
+        // Check if amount matches (within 1 cent tolerance)
+        if (Math.abs(data.amount - amount) <= 1) {
+          console.log('[ZionPe] Using cached PaymentIntent, amount:', data.amount);
+          return data;
+        }
+        // Amount changed, clear cache
+        console.log('[ZionPe] Amount changed from', data.amount, 'to', amount, '- creating new PaymentIntent');
+        sessionStorage.removeItem('zionpe_payment_intent');
+        return null;
+      } catch (e) {
+        return null;
+      }
+    },
+    
+    /**
+     * Cache PaymentIntent in sessionStorage
+     */
+    cachePaymentIntent: function(data) {
+      try {
+        sessionStorage.setItem('zionpe_payment_intent', JSON.stringify(data));
+      } catch (e) {
+        console.warn('[ZionPe] Could not cache PaymentIntent');
+      }
+    },
+    
+    /**
+     * Clear cached PaymentIntent (call after successful payment)
+     */
+    clearCachedPaymentIntent: function() {
+      try {
+        sessionStorage.removeItem('zionpe_payment_intent');
+      } catch (e) {}
     },
 
     /**
@@ -191,6 +236,27 @@
         return;
       }
 
+      // Check for cached PaymentIntent first
+      var cached = this.getCachedPaymentIntent(cartTotal);
+      if (cached && cached.clientSecret) {
+        console.log('[ZionPe] Reusing cached PaymentIntent');
+        this.isSettingUp = true;
+        this.clientSecret = cached.clientSecret;
+        this.publishableKey = cached.publishableKey;
+        this.connectedAccountId = cached.connectedAccountId;
+        this.currentAmount = cartTotal;
+        this.initializeStripeElements($container);
+        return;
+      }
+
+      // Also check if we already have a clientSecret in memory
+      if (this.clientSecret && this.publishableKey && Math.abs(this.currentAmount - cartTotal) <= 1) {
+        console.log('[ZionPe] Reusing existing PaymentIntent from memory');
+        this.isSettingUp = true;
+        this.initializeStripeElements($container);
+        return;
+      }
+
       // Start setup
       this.isSettingUp = true;
       console.log('[ZionPe] Setting up payment form, amount:', cartTotal);
@@ -209,6 +275,14 @@
           self.publishableKey = response.publishableKey;
           self.connectedAccountId = response.connectedAccountId;
           self.currentAmount = cartTotal;
+          
+          // Cache the PaymentIntent
+          self.cachePaymentIntent({
+            clientSecret: response.clientSecret,
+            publishableKey: response.publishableKey,
+            connectedAccountId: response.connectedAccountId,
+            amount: cartTotal
+          });
 
           self.initializeStripeElements($container);
         })
@@ -425,6 +499,9 @@
           self.paymentConfirmed = true;
           self.paymentIntentId = result.paymentIntent.id;
           $('#zionpe_payment_intent_id').val(result.paymentIntent.id);
+          
+          // Clear cached PaymentIntent so next order creates new one
+          self.clearCachedPaymentIntent();
 
           // Submit the form
           self.isSubmitting = false;
@@ -607,6 +684,9 @@
       // Mark payment as confirmed
       this.paymentConfirmed = true;
       this.paymentIntentId = paymentIntentId;
+      
+      // Clear cached PaymentIntent so next order creates new one
+      this.clearCachedPaymentIntent();
       
       // Select ZionPe payment method if not selected
       var $zionpeRadio = $('#payment_method_zionpe');

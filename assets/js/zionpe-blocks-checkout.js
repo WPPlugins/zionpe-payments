@@ -36,6 +36,49 @@
         }
         return null;
     };
+    
+    /**
+     * Get cached PaymentIntent from sessionStorage
+     */
+    const getCachedPaymentIntent = (amount) => {
+        try {
+            const cached = sessionStorage.getItem('zionpe_blocks_payment_intent');
+            if (!cached) return null;
+            
+            const data = JSON.parse(cached);
+            // Check if amount matches (within 1 pence tolerance for blocks which uses pence)
+            if (Math.abs(data.amount - amount) <= 1) {
+                console.log('[ZionPe Blocks] Using cached PaymentIntent, amount:', data.amount);
+                return data;
+            }
+            // Amount changed, clear cache
+            console.log('[ZionPe Blocks] Amount changed from', data.amount, 'to', amount, '- will create new PaymentIntent');
+            sessionStorage.removeItem('zionpe_blocks_payment_intent');
+            return null;
+        } catch (e) {
+            return null;
+        }
+    };
+    
+    /**
+     * Cache PaymentIntent in sessionStorage
+     */
+    const cachePaymentIntent = (data) => {
+        try {
+            sessionStorage.setItem('zionpe_blocks_payment_intent', JSON.stringify(data));
+        } catch (e) {
+            console.warn('[ZionPe Blocks] Could not cache PaymentIntent');
+        }
+    };
+    
+    /**
+     * Clear cached PaymentIntent (call after successful payment)
+     */
+    const clearCachedPaymentIntent = () => {
+        try {
+            sessionStorage.removeItem('zionpe_blocks_payment_intent');
+        } catch (e) {}
+    };
 
     /**
      * Check if billing address is complete
@@ -234,7 +277,45 @@
                         return;
                     }
 
-                    console.log('[ZionPe] Initializing payment for', cartTotal, currency);
+                    // Check for cached PaymentIntent first (use pence for comparison)
+                    const cached = getCachedPaymentIntent(cartTotalPence);
+                    if (cached && cached.clientSecret && cached.publishableKey) {
+                        console.log('[ZionPe Blocks] Reusing cached PaymentIntent');
+                        
+                        // Initialize Stripe with cached data
+                        const stripeInstance = window.Stripe(cached.publishableKey, {
+                            stripeAccount: cached.connectedAccountId,
+                        });
+                        
+                        const elementsInstance = stripeInstance.elements({
+                            clientSecret: cached.clientSecret,
+                            appearance: {
+                                theme: 'stripe',
+                                variables: {
+                                    colorPrimary: '#111827',
+                                    borderRadius: '6px',
+                                },
+                            },
+                        });
+                        
+                        const paymentEl = elementsInstance.create('payment', {
+                            layout: 'tabs',
+                            wallets: {
+                                applePay: 'auto',
+                                googlePay: 'auto',
+                            },
+                            paymentMethodOrder: ['card', 'google_pay', 'apple_pay'],
+                        });
+                        
+                        setStripe(stripeInstance);
+                        setElements(elementsInstance);
+                        setPaymentElement(paymentEl);
+                        setClientSecret(cached.clientSecret);
+                        setIsLoading(false);
+                        return;
+                    }
+
+                    console.log('[ZionPe Blocks] Creating new payment for', cartTotal, currency);
 
                     // Create payment intent
                     const response = await fetch(apiUrl + '/wp/checkout/create-intent', {
@@ -256,6 +337,14 @@
                         setIsLoading(false);
                         return;
                     }
+                    
+                    // Cache the PaymentIntent
+                    cachePaymentIntent({
+                        clientSecret: data.clientSecret,
+                        publishableKey: data.publishableKey,
+                        connectedAccountId: data.connectedAccountId,
+                        amount: cartTotalPence
+                    });
 
                     // Initialize Stripe
                     const stripeInstance = window.Stripe(data.publishableKey, {
@@ -291,7 +380,7 @@
                     setClientSecret(data.clientSecret);
                     setIsLoading(false);
 
-                    console.log('[ZionPe] Payment initialized successfully');
+                    console.log('[ZionPe Blocks] Payment initialized successfully');
 
                 } catch (err) {
                     console.error('[ZionPe] Init error:', err);
@@ -344,6 +433,8 @@
                 // If we have a payment intent from redirect return, use it directly
                 if (redirectPaymentIntent) {
                     console.log('[ZionPe] Using redirect payment intent:', redirectPaymentIntent);
+                    // Clear cache so next order creates new PaymentIntent
+                    clearCachedPaymentIntent();
                     return {
                         type: emitResponse.responseTypes.SUCCESS,
                         meta: {
@@ -428,6 +519,8 @@
 
                     if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action')) {
                         console.log('[ZionPe] Payment success:', paymentIntent.id);
+                        // Clear cache so next order creates new PaymentIntent
+                        clearCachedPaymentIntent();
                         setIsProcessing(false);
                         return {
                             type: emitResponse.responseTypes.SUCCESS,
