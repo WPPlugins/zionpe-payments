@@ -566,11 +566,17 @@
             } else if (paymentIntent.status === 'processing') {
               // Payment is still processing (common for bank payments)
               self.showRedirectProcessing(paymentIntentId);
+            } else if (paymentIntent.status === 'requires_payment_method') {
+              // User cancelled at bank or payment method failed
+              self.showRedirectError('Payment was cancelled or declined by your bank. Please try again or use a different payment method.');
+            } else if (paymentIntent.status === 'canceled') {
+              // Payment explicitly cancelled
+              self.showRedirectError('Payment was cancelled. Please try again.');
             } else if (paymentIntent.status === 'requires_action') {
               // Still needs action - might need to redirect again
               self.showRedirectError('Additional authentication required. Please try again.');
             } else {
-              self.showRedirectError('Payment was not completed. Status: ' + paymentIntent.status);
+              self.showRedirectError('Payment was not completed. Please try again or use a different payment method.');
             }
           });
         },

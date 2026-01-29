@@ -110,9 +110,18 @@
                     setStatus('processing');
                     setMessage('Your bank is still processing the payment. This may take a few moments. Please wait or refresh the page.');
                     cleanupUrl();
+                } else if (paymentIntent.status === 'requires_payment_method') {
+                    // User cancelled at bank or payment method failed
+                    setStatus('failed');
+                    setMessage('Payment was cancelled or declined by your bank. Please try again or use a different payment method.');
+                    cleanupUrl();
+                } else if (paymentIntent.status === 'canceled') {
+                    setStatus('failed');
+                    setMessage('Payment was cancelled. Please try again.');
+                    cleanupUrl();
                 } else {
                     setStatus('failed');
-                    setMessage('Payment was not completed. Status: ' + paymentIntent.status);
+                    setMessage('Payment was not completed. Please try again or use a different payment method.');
                     cleanupUrl();
                 }
             })
@@ -429,11 +438,13 @@
                     const billingAddr = billing.billingAddress || {};
                     
                     // Confirm payment
+                    // IMPORTANT: Return URL must be checkout page (NOT order-received!)
+                    // So we can verify payment status and handle failures properly
                     const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
                         elements,
                         clientSecret,
                         confirmParams: {
-                            return_url: window.location.origin + '/checkout/order-received/',
+                            return_url: window.location.origin + '/checkout/',
                             payment_method_data: {
                                 billing_details: {
                                     name: (billingAddr.first_name + ' ' + billingAddr.last_name).trim(),
@@ -602,12 +613,23 @@
     };
 
     /**
+     * Combined Payment Content with Redirect Handler
+     * Must pass all props to ZionpePaymentMethod for WooCommerce Blocks integration
+     */
+    const ZionpePaymentContent = (props) => {
+        return createElement('div', null,
+            createElement(RedirectReturnHandler, null),
+            createElement(ZionpePaymentMethod, { ...props })
+        );
+    };
+
+    /**
      * Register payment method
      */
     registerPaymentMethod({
         name: 'zionpe',
         label: createElement(ZionpeLabel, null),
-        content: createElement(ZionpePaymentMethod, null),
+        content: (props) => createElement(ZionpePaymentContent, props),
         edit: createElement('div', null, title),
         canMakePayment: () => true,
         ariaLabel: title,
