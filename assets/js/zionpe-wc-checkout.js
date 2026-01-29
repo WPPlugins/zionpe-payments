@@ -4,9 +4,10 @@
  * Handles Stripe Elements integration for WooCommerce checkout
  * Compatible with WooCommerce 3.0+ and WordPress 5.0+
  * Handles conflicts with WooPayments and other Stripe plugins
+ * Supports Pay By Bank and other redirect-based payment methods
  *
  * @package ZionPe_Payments
- * @since 1.6.1
+ * @since 1.8.0
  */
 
 (function ($) {
@@ -33,6 +34,7 @@
     isReady: false,
     isSubmitting: false,
     paymentConfirmed: false,
+    isProcessingRedirectReturn: false,
     
     // Config
     setupTimeout: null,
@@ -50,7 +52,12 @@
         return;
       }
 
-      console.log('[ZionPe] Initializing checkout handler v1.6.1');
+      console.log('[ZionPe] Initializing checkout handler v1.8.0');
+      
+      // Check if returning from a redirect payment (Pay By Bank, etc.)
+      if (this.checkForRedirectReturn()) {
+        return; // Will handle the redirect return
+      }
 
       // Bind events - use namespaced events to prevent duplicates
       $(document.body).off('.zionpe').on('updated_checkout.zionpe', function() {
@@ -450,6 +457,210 @@
         $('html, body').animate({
           scrollTop: $errors.offset().top - 100
         }, 300);
+      }
+    },
+
+    /**
+     * Check if returning from a redirect-based payment (Pay By Bank, etc.)
+     */
+    checkForRedirectReturn: function() {
+      var self = this;
+      var urlParams = new URLSearchParams(window.location.search);
+      var paymentIntentParam = urlParams.get('payment_intent');
+      var paymentIntentClientSecret = urlParams.get('payment_intent_client_secret');
+      var redirectStatus = urlParams.get('redirect_status');
+      
+      // If no payment_intent in URL, not a redirect return
+      if (!paymentIntentParam) {
+        return false;
+      }
+      
+      console.log('[ZionPe] Detected redirect return, payment_intent:', paymentIntentParam, 'status:', redirectStatus);
+      
+      // Prevent multiple processing
+      if (this.isProcessingRedirectReturn) {
+        return true;
+      }
+      this.isProcessingRedirectReturn = true;
+      
+      // Show processing message
+      var $form = $('form.checkout');
+      if ($form.length) {
+        $form.prepend(
+          '<div id="zionpe-redirect-processing" style="background: #e8f5e9; border: 1px solid #4caf50; border-radius: 8px; padding: 20px; margin-bottom: 20px; text-align: center;">' +
+          '<p style="margin: 0; font-size: 16px; color: #2e7d32;"><strong>Processing your payment...</strong></p>' +
+          '<p style="margin: 8px 0 0 0; color: #666;">Please wait while we confirm your bank payment.</p>' +
+          '</div>'
+        );
+      }
+      
+      // Process the redirect return
+      this.handleRedirectReturn(paymentIntentParam, paymentIntentClientSecret, redirectStatus);
+      
+      return true;
+    },
+
+    /**
+     * Handle redirect return from bank payment
+     */
+    handleRedirectReturn: function(paymentIntentId, clientSecret, status) {
+      var self = this;
+      
+      console.log('[ZionPe] Processing redirect return for payment:', paymentIntentId);
+      
+      if (status === 'failed') {
+        this.showRedirectError('Your bank payment was declined. Please try again with a different payment method.');
+        return;
+      }
+      
+      // Wait for Stripe to load, then verify the payment
+      this.waitForStripe(function() {
+        self.verifyRedirectPayment(paymentIntentId, clientSecret);
+      });
+    },
+
+    /**
+     * Verify payment after redirect
+     */
+    verifyRedirectPayment: function(paymentIntentId, clientSecret) {
+      var self = this;
+      var apiUrl = (zionpe_wc_params.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
+      
+      // First, get the Stripe publishable key and connected account from our API
+      $.ajax({
+        url: apiUrl + '/wp/checkout/get-config',
+        method: 'POST',
+        contentType: 'application/json',
+        timeout: 30000,
+        data: JSON.stringify({
+          siteKey: zionpe_wc_params.site_key,
+        }),
+        success: function(configResponse) {
+          if (!configResponse || !configResponse.success) {
+            self.showRedirectError('Unable to verify payment configuration. Please contact support.');
+            return;
+          }
+          
+          // Initialize Stripe with the correct account
+          var stripeOptions = {};
+          if (configResponse.connectedAccountId) {
+            stripeOptions.stripeAccount = configResponse.connectedAccountId;
+          }
+          
+          var stripeInstance = Stripe(configResponse.publishableKey, stripeOptions);
+          
+          // Retrieve and check the payment intent status
+          stripeInstance.retrievePaymentIntent(clientSecret).then(function(result) {
+            if (result.error) {
+              console.error('[ZionPe] Error retrieving payment intent:', result.error);
+              self.showRedirectError(result.error.message || 'Unable to verify payment status.');
+              return;
+            }
+            
+            var paymentIntent = result.paymentIntent;
+            console.log('[ZionPe] Payment intent status:', paymentIntent.status);
+            
+            if (paymentIntent.status === 'succeeded') {
+              // Payment successful! Submit the order
+              self.completeOrderAfterRedirect(paymentIntentId);
+            } else if (paymentIntent.status === 'processing') {
+              // Payment is still processing (common for bank payments)
+              self.showRedirectProcessing(paymentIntentId);
+            } else if (paymentIntent.status === 'requires_action') {
+              // Still needs action - might need to redirect again
+              self.showRedirectError('Additional authentication required. Please try again.');
+            } else {
+              self.showRedirectError('Payment was not completed. Status: ' + paymentIntent.status);
+            }
+          });
+        },
+        error: function(xhr, status, error) {
+          console.error('[ZionPe] Failed to get config:', error);
+          self.showRedirectError('Unable to verify payment. Please contact support.');
+        }
+      });
+    },
+
+    /**
+     * Complete the WooCommerce order after successful redirect payment
+     */
+    completeOrderAfterRedirect: function(paymentIntentId) {
+      var self = this;
+      
+      console.log('[ZionPe] Completing order with payment intent:', paymentIntentId);
+      
+      // Update the processing message
+      $('#zionpe-redirect-processing').html(
+        '<p style="margin: 0; font-size: 16px; color: #2e7d32;"><strong>Payment confirmed!</strong></p>' +
+        '<p style="margin: 8px 0 0 0; color: #666;">Creating your order...</p>'
+      );
+      
+      // Set the payment intent ID in the hidden field
+      $('#zionpe_payment_intent_id').val(paymentIntentId);
+      
+      // Mark payment as confirmed
+      this.paymentConfirmed = true;
+      this.paymentIntentId = paymentIntentId;
+      
+      // Select ZionPe payment method if not selected
+      var $zionpeRadio = $('#payment_method_zionpe');
+      if ($zionpeRadio.length && !$zionpeRadio.is(':checked')) {
+        $zionpeRadio.prop('checked', true).trigger('change');
+      }
+      
+      // Clean up URL (remove payment params)
+      var cleanUrl = window.location.href.split('?')[0];
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, cleanUrl);
+      }
+      
+      // Submit the checkout form via AJAX
+      var $form = $('form.checkout');
+      if ($form.length) {
+        // Trigger WooCommerce checkout submission
+        $form.submit();
+      } else {
+        self.showRedirectError('Unable to complete order. Please contact support.');
+      }
+    },
+
+    /**
+     * Show processing message for bank payments that are still processing
+     */
+    showRedirectProcessing: function(paymentIntentId) {
+      $('#zionpe-redirect-processing').html(
+        '<p style="margin: 0; font-size: 16px; color: #ff9800;"><strong>Payment is being processed by your bank</strong></p>' +
+        '<p style="margin: 8px 0 0 0; color: #666;">Bank transfers can take a few moments to complete. ' +
+        'Your order will be created once the payment is confirmed.</p>' +
+        '<p style="margin: 8px 0 0 0; color: #666;"><small>Payment Reference: ' + paymentIntentId + '</small></p>' +
+        '<p style="margin: 12px 0 0 0;"><a href="' + window.location.pathname + '" class="button">Refresh Page</a></p>'
+      );
+    },
+
+    /**
+     * Show error for redirect payment failure
+     */
+    showRedirectError: function(message) {
+      var $processing = $('#zionpe-redirect-processing');
+      if ($processing.length) {
+        $processing.removeClass().css({
+          'background': '#ffebee',
+          'border': '1px solid #f44336',
+          'border-radius': '8px',
+          'padding': '20px',
+          'margin-bottom': '20px',
+          'text-align': 'center'
+        }).html(
+          '<p style="margin: 0; font-size: 16px; color: #c62828;"><strong>Payment Error</strong></p>' +
+          '<p style="margin: 8px 0 0 0; color: #666;">' + message + '</p>' +
+          '<p style="margin: 12px 0 0 0;"><a href="' + window.location.pathname + '" class="button">Try Again</a></p>'
+        );
+      }
+      
+      // Clean up URL
+      var cleanUrl = window.location.href.split('?')[0];
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, cleanUrl);
       }
     }
   };

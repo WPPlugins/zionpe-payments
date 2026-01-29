@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.7.6
+Stable tag: 1.8.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -163,6 +163,15 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.8.0 =
+* NEW: Full support for Pay By Bank App and other redirect-based payment methods
+* FIXED: WooCommerce orders now properly created when customer pays via bank transfer
+* FIXED: Email notifications now sent correctly for bank payments
+* FIXED: Order confirmation page now displays correctly after bank payment redirect
+* IMPROVED: Better handling of async payment methods (bank transfers, instant bank payments)
+* IMPROVED: Payment verification after redirect return from bank
+* IMPROVED: User feedback during bank payment processing
 
 = 1.7.6 =
 * FIXED: Moved inline CSS to external stylesheet (WordPress.org compliance)

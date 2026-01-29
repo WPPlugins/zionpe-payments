@@ -3,9 +3,10 @@
  * 
  * CRITICAL: Payment element only mounts AFTER billing fields are complete
  * This prevents card charges when form validation would fail
+ * Supports Pay By Bank and other redirect-based payment methods
  * 
  * @package ZionPe_Payments
- * @since 1.4.5
+ * @since 1.8.0
  */
 
 (function() {
@@ -20,6 +21,143 @@
     const settings = getSetting('zionpe_data', {});
     const title = settings.title || 'Credit/Debit Card';
     const description = settings.description || 'Pay securely using your credit or debit card.';
+
+    /**
+     * Check for redirect return from Pay By Bank or other async payments
+     */
+    const checkRedirectReturn = () => {
+        const urlParams = new URLSearchParams(window.location.search);
+        const paymentIntent = urlParams.get('payment_intent');
+        const redirectStatus = urlParams.get('redirect_status');
+        const clientSecret = urlParams.get('payment_intent_client_secret');
+        
+        if (paymentIntent && clientSecret) {
+            return { paymentIntent, redirectStatus, clientSecret };
+        }
+        return null;
+    };
+
+    /**
+     * Redirect Return Handler Component
+     */
+    const RedirectReturnHandler = () => {
+        const [status, setStatus] = useState('checking');
+        const [message, setMessage] = useState('Verifying your payment...');
+        
+        useEffect(() => {
+            const redirectInfo = checkRedirectReturn();
+            if (!redirectInfo) {
+                setStatus('none');
+                return;
+            }
+            
+            console.log('[ZionPe] Processing redirect return:', redirectInfo.paymentIntent);
+            
+            if (redirectInfo.redirectStatus === 'failed') {
+                setStatus('failed');
+                setMessage('Your bank payment was declined. Please try again with a different payment method.');
+                cleanupUrl();
+                return;
+            }
+            
+            // Get config and verify payment
+            const apiUrl = (settings.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
+            
+            fetch(apiUrl + '/wp/checkout/get-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ siteKey: settings.site_key || '' }),
+            })
+            .then(res => res.json())
+            .then(async (config) => {
+                if (!config.success) {
+                    throw new Error('Failed to get config');
+                }
+                
+                const stripeInstance = window.Stripe(config.publishableKey, {
+                    stripeAccount: config.connectedAccountId,
+                });
+                
+                const { paymentIntent, error } = await stripeInstance.retrievePaymentIntent(redirectInfo.clientSecret);
+                
+                if (error) {
+                    setStatus('failed');
+                    setMessage(error.message || 'Failed to verify payment');
+                    cleanupUrl();
+                    return;
+                }
+                
+                console.log('[ZionPe] Payment intent status:', paymentIntent.status);
+                
+                if (paymentIntent.status === 'succeeded') {
+                    setStatus('succeeded');
+                    setMessage('Payment confirmed! Creating your order...');
+                    
+                    // Store the payment intent ID for the form
+                    window.zionpeRedirectPaymentIntentId = paymentIntent.id;
+                    
+                    // Clean URL and reload to let WooCommerce handle the order
+                    cleanupUrl();
+                    
+                    // Submit checkout programmatically
+                    setTimeout(() => {
+                        const placeOrderBtn = document.querySelector('.wc-block-components-checkout-place-order-button');
+                        if (placeOrderBtn) {
+                            placeOrderBtn.click();
+                        }
+                    }, 500);
+                } else if (paymentIntent.status === 'processing') {
+                    setStatus('processing');
+                    setMessage('Your bank is still processing the payment. This may take a few moments. Please wait or refresh the page.');
+                    cleanupUrl();
+                } else {
+                    setStatus('failed');
+                    setMessage('Payment was not completed. Status: ' + paymentIntent.status);
+                    cleanupUrl();
+                }
+            })
+            .catch(err => {
+                console.error('[ZionPe] Redirect verification error:', err);
+                setStatus('failed');
+                setMessage('Unable to verify payment. Please contact support.');
+                cleanupUrl();
+            });
+        }, []);
+        
+        const cleanupUrl = () => {
+            const cleanUrl = window.location.href.split('?')[0];
+            if (window.history && window.history.replaceState) {
+                window.history.replaceState({}, document.title, cleanUrl);
+            }
+        };
+        
+        if (status === 'none' || status === 'checking') {
+            return null;
+        }
+        
+        const styles = {
+            succeeded: { bg: '#e8f5e9', border: '#4caf50', color: '#2e7d32' },
+            processing: { bg: '#fff3e0', border: '#ff9800', color: '#e65100' },
+            failed: { bg: '#ffebee', border: '#f44336', color: '#c62828' },
+        };
+        
+        const style = styles[status] || styles.failed;
+        
+        return createElement('div', {
+            style: {
+                background: style.bg,
+                border: '1px solid ' + style.border,
+                borderRadius: '8px',
+                padding: '20px',
+                marginBottom: '20px',
+                textAlign: 'center',
+            },
+        },
+            createElement('p', {
+                style: { margin: '0', fontWeight: '600', color: style.color },
+            }, status === 'succeeded' ? '✓ ' : status === 'processing' ? '⏳ ' : '✗ ', message)
+        );
+    };
 
     /**
      * Check if billing address is complete
@@ -74,6 +212,14 @@
         const [isLoading, setIsLoading] = useState(false);
         const [isProcessing, setIsProcessing] = useState(false);
         const [isPaymentReady, setIsPaymentReady] = useState(false);
+        const [redirectPaymentIntent, setRedirectPaymentIntent] = useState(null);
+
+        // Check for redirect return on mount
+        useEffect(() => {
+            if (window.zionpeRedirectPaymentIntentId) {
+                setRedirectPaymentIntent(window.zionpeRedirectPaymentIntentId);
+            }
+        }, []);
 
         // Check billing completeness
         const billingComplete = isBillingComplete(billing.billingAddress);
@@ -231,7 +377,20 @@
         // Handle payment setup - runs when user clicks checkout
         useEffect(() => {
             const unsubscribe = onPaymentSetup(async () => {
-                console.log('[ZionPe] onPaymentSetup called, billingComplete:', billingComplete);
+                console.log('[ZionPe] onPaymentSetup called, billingComplete:', billingComplete, 'redirectPaymentIntent:', redirectPaymentIntent);
+
+                // If we have a payment intent from redirect return, use it directly
+                if (redirectPaymentIntent) {
+                    console.log('[ZionPe] Using redirect payment intent:', redirectPaymentIntent);
+                    return {
+                        type: emitResponse.responseTypes.SUCCESS,
+                        meta: {
+                            paymentMethodData: {
+                                zionpe_payment_intent_id: redirectPaymentIntent,
+                            },
+                        },
+                    };
+                }
 
                 // CRITICAL: Double-check billing before ANY payment processing
                 if (!isBillingComplete(billing.billingAddress)) {
@@ -333,7 +492,29 @@
             });
 
             return () => unsubscribe();
-        }, [stripe, elements, clientSecret, billing.billingAddress, billingComplete, onPaymentSetup, emitResponse.responseTypes]);
+        }, [stripe, elements, clientSecret, billing.billingAddress, billingComplete, onPaymentSetup, emitResponse.responseTypes, redirectPaymentIntent]);
+
+        // RENDER: If we have a redirect payment intent, show success
+        if (redirectPaymentIntent) {
+            return createElement('div', {
+                style: {
+                    padding: '20px',
+                    backgroundColor: '#e8f5e9',
+                    border: '1px solid #4caf50',
+                    borderRadius: '8px',
+                    textAlign: 'center',
+                },
+            },
+                createElement('p', {
+                    style: {
+                        margin: '0',
+                        fontWeight: '600',
+                        color: '#2e7d32',
+                        fontSize: '14px',
+                    },
+                }, '✓ Bank payment confirmed - Click "Place Order" to complete')
+            );
+        }
 
         // RENDER: Show message if billing not complete
         if (!billingComplete) {
