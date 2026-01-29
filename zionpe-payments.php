@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/wordpress-plugin
  * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.8.6
+ * Version: 1.8.7
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.8.6' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.8.7' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -77,6 +77,9 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             
             // Clear stale update cache on admin init
             add_action( 'admin_init', array( $this, 'maybe_clear_update_cache' ) );
+            
+            // Hide WordPress.org's outdated update row on plugins page
+            add_action( 'admin_head-plugins.php', array( $this, 'hide_wp_org_update_notice' ) );
 
             // Frontend hooks
             add_action( 'wp_enqueue_scripts', array( $this, 'register_frontend_assets' ) );
@@ -358,20 +361,77 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             
             $plugin_file = plugin_basename( __FILE__ );
             
-            // If WordPress thinks there's an update but our server disagrees, clear cache
+            // If WordPress thinks there's an update, check if it's valid
             if ( isset( $update_plugins->response[ $plugin_file ] ) ) {
-                $wp_version = $update_plugins->response[ $plugin_file ]->new_version ?? '';
+                $suggested_version = $update_plugins->response[ $plugin_file ]->new_version ?? '';
                 
-                // Get our server version
-                $remote_info = get_transient( 'zionpe_update_info' );
-                $our_version = $remote_info['version'] ?? ZIONPE_PAYMENTS_VERSION;
+                // If the suggested version is OLDER than or equal to current version, it's stale
+                if ( version_compare( ZIONPE_PAYMENTS_VERSION, $suggested_version, '>=' ) ) {
+                    // Forcefully remove the stale update info
+                    unset( $update_plugins->response[ $plugin_file ] );
+                    
+                    // Add to no_update list to prevent WordPress from checking again
+                    if ( ! isset( $update_plugins->no_update ) ) {
+                        $update_plugins->no_update = array();
+                    }
+                    $update_plugins->no_update[ $plugin_file ] = (object) array(
+                        'slug'        => 'zionpe-payments',
+                        'plugin'      => $plugin_file,
+                        'new_version' => ZIONPE_PAYMENTS_VERSION,
+                        'url'         => 'https://zionpe.com',
+                        'package'     => '',
+                    );
+                    
+                    // Save the corrected transient
+                    set_site_transient( 'update_plugins', $update_plugins );
+                }
+            }
+        }
+
+        /**
+         * Hide WordPress.org's outdated update notice on the plugins page
+         * This is needed because WordPress.org may show an older version (1.7.6)
+         * while we've already updated via our custom update server
+         */
+        public function hide_wp_org_update_notice() {
+            $plugin_file = plugin_basename( __FILE__ );
+            
+            // Get update info from WordPress
+            $update_plugins = get_site_transient( 'update_plugins' );
+            
+            // Check if WordPress thinks there's an update
+            if ( isset( $update_plugins->response[ $plugin_file ] ) ) {
+                $suggested_version = $update_plugins->response[ $plugin_file ]->new_version ?? '';
                 
-                // If versions don't match, we have stale data
-                if ( $wp_version !== $our_version && $wp_version !== '' ) {
-                    // Delete our cache to force refresh
-                    delete_transient( 'zionpe_update_info' );
-                    // Delete WordPress update cache
-                    delete_site_transient( 'update_plugins' );
+                // If the suggested version is OLDER than current version, hide the notice
+                if ( version_compare( ZIONPE_PAYMENTS_VERSION, $suggested_version, '>=' ) ) {
+                    // Add inline CSS to hide the outdated update row
+                    echo '<style>
+                        tr.plugin-update-tr[data-plugin="' . esc_attr( $plugin_file ) . '"] {
+                            display: none !important;
+                        }
+                        /* Also hide if it shows old version */
+                        tr.plugin-update-tr[data-plugin="' . esc_attr( $plugin_file ) . '"] .update-message {
+                            display: none !important;
+                        }
+                    </style>';
+                    
+                    // Also use JavaScript to remove the notice row entirely
+                    echo '<script>
+                        document.addEventListener("DOMContentLoaded", function() {
+                            var rows = document.querySelectorAll(\'tr.plugin-update-tr[data-plugin="' . esc_js( $plugin_file ) . '"]\');
+                            rows.forEach(function(row) {
+                                var msgDiv = row.querySelector(".update-message");
+                                if (msgDiv) {
+                                    var text = msgDiv.textContent || "";
+                                    // If showing an old version, hide it
+                                    if (text.indexOf("1.7.") !== -1 || text.indexOf("1.6.") !== -1) {
+                                        row.style.display = "none";
+                                    }
+                                }
+                            });
+                        });
+                    </script>';
                 }
             }
         }
