@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.8.8
+Stable tag: 1.8.9
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -163,6 +163,13 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.8.9 =
+* FIXED: One-click update now works directly from the update banner
+* FIXED: Update banner now uses WordPress native update mechanism
+* FIXED: Stale cache automatically cleared when visiting plugins page
+* IMPROVED: Reduced update cache time to 30 minutes for faster update detection
+* IMPROVED: More aggressive cache validation to prevent stale version display
 
 = 1.8.8 =
 * NEW: Dashboard widget showing real-time revenue stats from your store

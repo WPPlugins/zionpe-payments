@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/wordpress-plugin
  * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.8.8
+ * Version: 1.8.9
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.8.8' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.8.9' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -77,6 +77,9 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             
             // Clear stale update cache on admin init
             add_action( 'admin_init', array( $this, 'maybe_clear_update_cache' ) );
+            
+            // Force refresh update check when visiting plugins page
+            add_action( 'load-plugins.php', array( $this, 'force_update_check_on_plugins_page' ) );
             
             // Hide WordPress.org's outdated update row on plugins page
             add_action( 'admin_head-plugins.php', array( $this, 'hide_wp_org_update_notice' ) );
@@ -323,7 +326,13 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             if ( $should_show_notice ) {
                 $new_version = esc_html( $update_info['new_version'] );
                 $current_version = esc_html( ZIONPE_PAYMENTS_VERSION );
-                $settings_url = admin_url( 'admin.php?page=zionpe-payments' );
+                $plugin_file = plugin_basename( ZIONPE_PAYMENTS_PLUGIN_DIR . 'zionpe-payments.php' );
+                
+                // Use WordPress's native update URL for one-click update
+                $update_url = wp_nonce_url( 
+                    admin_url( 'update.php?action=upgrade-plugin&plugin=' . urlencode( $plugin_file ) ), 
+                    'upgrade-plugin_' . $plugin_file 
+                );
                 $dismiss_url = wp_nonce_url( admin_url( 'admin.php?page=zionpe-payments&zionpe_dismiss_update=' . $new_version ), 'zionpe_dismiss_update' );
                 
                 echo '<div class="notice notice-warning zionpe-update-notice" style="padding: 15px; border-left-color: #ff9500;">
@@ -339,7 +348,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                             sprintf( esc_html__( 'You are using version %s.', 'zionpe-payments' ), esc_html( $current_version ) ) . '
                         </div>
                         <div>
-                            <a href="' . esc_url( $settings_url ) . '" class="button button-primary" style="margin-right: 10px;">
+                            <a href="' . esc_url( $update_url ) . '" class="button button-primary" style="margin-right: 10px;">
                                 ' . esc_html__( 'Update Now', 'zionpe-payments' ) . '
                             </a>
                             <a href="' . esc_url( $dismiss_url ) . '" class="button button-secondary">
@@ -786,6 +795,18 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         }
 
         /**
+         * Force update check when visiting plugins page
+         */
+        public function force_update_check_on_plugins_page() {
+            // Clear our update caches to get fresh data
+            delete_transient( 'zionpe_update_info' );
+            delete_transient( 'zionpe_update_check' );
+            
+            // Force WordPress to re-check updates
+            delete_site_transient( 'update_plugins' );
+        }
+
+        /**
          * Clear stale update cache if WordPress.org version doesn't match ZionPe server
          * This ensures our version always takes precedence
          */
@@ -797,7 +818,24 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             }
             $checked = true;
             
-            // Check if we need to clear the cache
+            // Always clear our internal caches if they have stale data
+            $update_info = get_transient( 'zionpe_update_info' );
+            if ( $update_info && isset( $update_info['version'] ) ) {
+                // If cached version is older than or equal to current, it's stale
+                if ( version_compare( $update_info['version'], ZIONPE_PAYMENTS_VERSION, '<=' ) ) {
+                    delete_transient( 'zionpe_update_info' );
+                }
+            }
+            
+            $update_check = get_transient( 'zionpe_update_check' );
+            if ( $update_check && isset( $update_check['new_version'] ) ) {
+                // If cached "new" version is older than or equal to current, it's stale
+                if ( version_compare( $update_check['new_version'], ZIONPE_PAYMENTS_VERSION, '<=' ) ) {
+                    delete_transient( 'zionpe_update_check' );
+                }
+            }
+            
+            // Check if we need to clear the WordPress update cache
             $update_plugins = get_site_transient( 'update_plugins' );
             if ( ! $update_plugins ) {
                 return;
@@ -895,14 +933,27 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
 
             $plugin_file = plugin_basename( __FILE__ );
 
-            // Get remote version info (cached for 1 hour only)
+            // Get remote version info (cached for 30 minutes only)
             $remote_info = get_transient( 'zionpe_update_info' );
+            
+            // Validate cache - if cached version is older than current, clear it
+            if ( $remote_info && isset( $remote_info['version'] ) ) {
+                if ( version_compare( $remote_info['version'], ZIONPE_PAYMENTS_VERSION, '<=' ) ) {
+                    delete_transient( 'zionpe_update_info' );
+                    $remote_info = false;
+                }
+            }
             
             if ( false === $remote_info ) {
                 $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
                 $response = wp_remote_get(
                     trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION . '&t=' . time(),
-                    array( 'timeout' => 10 )
+                    array( 
+                        'timeout' => 15,
+                        'headers' => array(
+                            'Cache-Control' => 'no-cache',
+                        ),
+                    )
                 );
 
                 if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
@@ -916,7 +967,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 }
 
                 $remote_info = $body['data'];
-                set_transient( 'zionpe_update_info', $remote_info, HOUR_IN_SECONDS ); // 1 hour cache
+                set_transient( 'zionpe_update_info', $remote_info, 30 * MINUTE_IN_SECONDS ); // 30 minutes cache
             }
 
             // Get the ZionPe server version (this is the authoritative source)
