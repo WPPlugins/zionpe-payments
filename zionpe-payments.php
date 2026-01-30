@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/wordpress-plugin
  * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.8.7
+ * Version: 1.8.8
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.8.7' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.8.8' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -103,6 +103,11 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             
             // Handle dismiss update notice
             add_action( 'admin_init', array( $this, 'handle_dismiss_update' ) );
+            
+            // Dashboard widget
+            add_action( 'wp_dashboard_setup', array( $this, 'add_dashboard_widget' ) );
+            add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_dashboard_scripts' ) );
+            add_action( 'wp_ajax_zionpe_get_revenue_stats', array( $this, 'ajax_get_revenue_stats' ) );
         }
 
         /**
@@ -274,29 +279,48 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             // Get cached update info (cache for 12 hours)
             $update_info = get_transient( 'zionpe_update_check' );
             
+            // IMPORTANT: Validate cached data - if cached "new_version" is <= current version, clear cache
+            if ( $update_info && ! empty( $update_info['new_version'] ) ) {
+                if ( version_compare( ZIONPE_PAYMENTS_VERSION, $update_info['new_version'], '>=' ) ) {
+                    // Cached data is stale - user has already updated
+                    delete_transient( 'zionpe_update_check' );
+                    $update_info = false;
+                }
+            }
+            
             if ( false === $update_info ) {
                 // Fetch update info from API
                 $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
                 $response = wp_remote_get( 
-                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION,
+                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION . '&t=' . time(),
                     array( 'timeout' => 10 )
                 );
                 
                 if ( ! is_wp_error( $response ) ) {
                     $body = json_decode( wp_remote_retrieve_body( $response ), true );
                     if ( ! empty( $body['success'] ) ) {
+                        $server_version = $body['current_version'] ?? '';
+                        // Double-check: only mark needs_update if server version is actually newer
+                        $actual_needs_update = ! empty( $server_version ) && version_compare( ZIONPE_PAYMENTS_VERSION, $server_version, '<' );
+                        
                         $update_info = array(
-                            'needs_update' => $body['needs_update'] ?? false,
-                            'new_version' => $body['current_version'] ?? '',
+                            'needs_update' => $actual_needs_update,
+                            'new_version' => $server_version,
                             'download_url' => $body['data']['download_url'] ?? '',
+                            'checked_version' => ZIONPE_PAYMENTS_VERSION, // Store which version we checked from
                         );
                         set_transient( 'zionpe_update_check', $update_info, 12 * HOUR_IN_SECONDS );
                     }
                 }
             }
             
-            // Show notice if update is available
-            if ( ! empty( $update_info['needs_update'] ) && $update_info['new_version'] !== $dismissed_version ) {
+            // Final validation: Show notice ONLY if update is truly available
+            $should_show_notice = ! empty( $update_info['needs_update'] ) 
+                && ! empty( $update_info['new_version'] )
+                && version_compare( ZIONPE_PAYMENTS_VERSION, $update_info['new_version'], '<' )
+                && $update_info['new_version'] !== $dismissed_version;
+            
+            if ( $should_show_notice ) {
                 $new_version = esc_html( $update_info['new_version'] );
                 $current_version = esc_html( ZIONPE_PAYMENTS_VERSION );
                 $settings_url = admin_url( 'admin.php?page=zionpe-payments' );
@@ -339,6 +363,426 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     exit;
                 }
             }
+        }
+
+        /**
+         * Add dashboard widget
+         */
+        public function add_dashboard_widget() {
+            if ( ! current_user_can( 'manage_options' ) ) {
+                return;
+            }
+            
+            wp_add_dashboard_widget(
+                'zionpe_payments_dashboard_widget',
+                '<span class="dashicons dashicons-credit-card" style="color: #f5c518;"></span> ZionPe Payments',
+                array( $this, 'render_dashboard_widget' )
+            );
+        }
+
+        /**
+         * Enqueue dashboard widget scripts
+         */
+        public function enqueue_dashboard_scripts( $hook ) {
+            if ( 'index.php' !== $hook ) {
+                return;
+            }
+            
+            // Add inline styles for dashboard widget
+            wp_add_inline_style( 'dashboard', $this->get_dashboard_widget_styles() );
+            
+            // Add inline script for dashboard widget
+            wp_add_inline_script( 'jquery', $this->get_dashboard_widget_script() );
+        }
+
+        /**
+         * Get dashboard widget CSS styles
+         */
+        private function get_dashboard_widget_styles() {
+            return '
+                #zionpe_payments_dashboard_widget .inside {
+                    padding: 0 !important;
+                    margin: 0 !important;
+                }
+                .zionpe-dashboard-widget {
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+                }
+                .zionpe-widget-header {
+                    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+                    color: #fff;
+                    padding: 20px;
+                    border-radius: 0;
+                }
+                .zionpe-widget-header h3 {
+                    margin: 0 0 8px 0;
+                    font-size: 18px;
+                    font-weight: 600;
+                    color: #f5c518;
+                }
+                .zionpe-widget-header p {
+                    margin: 0;
+                    font-size: 13px;
+                    opacity: 0.9;
+                    line-height: 1.5;
+                }
+                .zionpe-widget-stats {
+                    display: grid;
+                    grid-template-columns: 1fr 1fr;
+                    gap: 1px;
+                    background: #e5e5e5;
+                    border-bottom: 1px solid #e5e5e5;
+                }
+                .zionpe-stat-box {
+                    background: #fff;
+                    padding: 15px;
+                    text-align: center;
+                }
+                .zionpe-stat-box.full-width {
+                    grid-column: 1 / -1;
+                }
+                .zionpe-stat-label {
+                    font-size: 11px;
+                    text-transform: uppercase;
+                    color: #666;
+                    margin-bottom: 5px;
+                    letter-spacing: 0.5px;
+                }
+                .zionpe-stat-value {
+                    font-size: 24px;
+                    font-weight: 700;
+                    color: #1a1a2e;
+                }
+                .zionpe-stat-value.success {
+                    color: #00a32a;
+                }
+                .zionpe-stat-value.pending {
+                    color: #dba617;
+                }
+                .zionpe-stat-subtext {
+                    font-size: 11px;
+                    color: #888;
+                    margin-top: 3px;
+                }
+                .zionpe-widget-footer {
+                    padding: 15px 20px;
+                    background: #fafafa;
+                    display: flex;
+                    gap: 10px;
+                    flex-wrap: wrap;
+                    justify-content: center;
+                }
+                .zionpe-widget-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    padding: 8px 16px;
+                    border-radius: 5px;
+                    font-size: 12px;
+                    font-weight: 500;
+                    text-decoration: none;
+                    transition: all 0.2s ease;
+                }
+                .zionpe-widget-btn-primary {
+                    background: linear-gradient(135deg, #f5c518 0%, #e6b800 100%);
+                    color: #1a1a2e;
+                    border: none;
+                }
+                .zionpe-widget-btn-primary:hover {
+                    background: linear-gradient(135deg, #e6b800 0%, #d4a800 100%);
+                    color: #1a1a2e;
+                    transform: translateY(-1px);
+                    box-shadow: 0 2px 8px rgba(245, 197, 24, 0.4);
+                }
+                .zionpe-widget-btn-secondary {
+                    background: #fff;
+                    color: #1a1a2e;
+                    border: 1px solid #ddd;
+                }
+                .zionpe-widget-btn-secondary:hover {
+                    background: #f5f5f5;
+                    color: #1a1a2e;
+                    border-color: #ccc;
+                }
+                .zionpe-widget-loading {
+                    text-align: center;
+                    padding: 30px;
+                    color: #666;
+                }
+                .zionpe-widget-loading .spinner {
+                    float: none;
+                    margin: 0 auto 10px;
+                }
+                .zionpe-refresh-btn {
+                    background: none;
+                    border: none;
+                    color: #888;
+                    cursor: pointer;
+                    padding: 5px;
+                    font-size: 16px;
+                    opacity: 0.7;
+                    transition: opacity 0.2s;
+                }
+                .zionpe-refresh-btn:hover {
+                    opacity: 1;
+                }
+                .zionpe-refresh-btn.spinning .dashicons {
+                    animation: zionpe-spin 1s linear infinite;
+                }
+                @keyframes zionpe-spin {
+                    100% { transform: rotate(360deg); }
+                }
+            ';
+        }
+
+        /**
+         * Get dashboard widget JavaScript
+         */
+        private function get_dashboard_widget_script() {
+            $ajax_url = admin_url( 'admin-ajax.php' );
+            $nonce = wp_create_nonce( 'zionpe_dashboard_nonce' );
+            
+            return "
+                jQuery(document).ready(function($) {
+                    function loadZionPeStats() {
+                        var container = $('#zionpe-stats-container');
+                        if (!container.length) return;
+                        
+                        container.html('<div class=\"zionpe-widget-loading\"><span class=\"spinner is-active\"></span><p>Loading stats...</p></div>');
+                        
+                        $.ajax({
+                            url: '{$ajax_url}',
+                            type: 'POST',
+                            data: {
+                                action: 'zionpe_get_revenue_stats',
+                                nonce: '{$nonce}'
+                            },
+                            success: function(response) {
+                                if (response.success) {
+                                    var d = response.data;
+                                    var html = '<div class=\"zionpe-widget-stats\">' +
+                                        '<div class=\"zionpe-stat-box\">' +
+                                            '<div class=\"zionpe-stat-label\">Today\\'s Revenue</div>' +
+                                            '<div class=\"zionpe-stat-value success\">' + d.today_revenue + '</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.today_orders + ' orders</div>' +
+                                        '</div>' +
+                                        '<div class=\"zionpe-stat-box\">' +
+                                            '<div class=\"zionpe-stat-label\">This Month</div>' +
+                                            '<div class=\"zionpe-stat-value\">' + d.month_revenue + '</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.month_orders + ' orders</div>' +
+                                        '</div>' +
+                                        '<div class=\"zionpe-stat-box\">' +
+                                            '<div class=\"zionpe-stat-label\">Pending Payments</div>' +
+                                            '<div class=\"zionpe-stat-value pending\">' + d.pending_revenue + '</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.pending_orders + ' orders</div>' +
+                                        '</div>' +
+                                        '<div class=\"zionpe-stat-box\">' +
+                                            '<div class=\"zionpe-stat-label\">Total Revenue</div>' +
+                                            '<div class=\"zionpe-stat-value\">' + d.total_revenue + '</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">All time via ZionPe</div>' +
+                                        '</div>' +
+                                    '</div>';
+                                    container.html(html);
+                                } else {
+                                    container.html('<div class=\"zionpe-widget-loading\"><p>' + (response.data.message || 'Could not load stats') + '</p></div>');
+                                }
+                            },
+                            error: function() {
+                                container.html('<div class=\"zionpe-widget-loading\"><p>Connection error</p></div>');
+                            }
+                        });
+                    }
+                    
+                    // Load stats on page load
+                    loadZionPeStats();
+                    
+                    // Refresh button
+                    $(document).on('click', '.zionpe-refresh-btn', function(e) {
+                        e.preventDefault();
+                        var btn = $(this);
+                        btn.addClass('spinning');
+                        loadZionPeStats();
+                        setTimeout(function() { btn.removeClass('spinning'); }, 1000);
+                    });
+                });
+            ";
+        }
+
+        /**
+         * Render dashboard widget content
+         */
+        public function render_dashboard_widget() {
+            $api_key = get_option( self::OPTION_API_KEY, '' );
+            $woo_active = class_exists( 'WooCommerce' );
+            ?>
+            <div class="zionpe-dashboard-widget">
+                <!-- Header with welcome message -->
+                <div class="zionpe-widget-header">
+                    <h3><?php esc_html_e( 'Welcome to ZionPe!', 'zionpe-payments' ); ?></h3>
+                    <p>
+                        <?php if ( empty( $api_key ) ) : ?>
+                            <?php esc_html_e( 'Connect your ZionPe account to start accepting payments with the lowest fees in the UK.', 'zionpe-payments' ); ?>
+                        <?php else : ?>
+                            <?php esc_html_e( 'Your store is connected and ready to accept payments. Track your revenue below.', 'zionpe-payments' ); ?>
+                        <?php endif; ?>
+                    </p>
+                </div>
+
+                <!-- Stats Container (loaded via AJAX) -->
+                <?php if ( ! empty( $api_key ) && $woo_active ) : ?>
+                    <div id="zionpe-stats-container">
+                        <div class="zionpe-widget-loading">
+                            <span class="spinner is-active"></span>
+                            <p><?php esc_html_e( 'Loading stats...', 'zionpe-payments' ); ?></p>
+                        </div>
+                    </div>
+                <?php elseif ( ! $woo_active ) : ?>
+                    <div class="zionpe-widget-stats">
+                        <div class="zionpe-stat-box full-width">
+                            <div class="zionpe-stat-label"><?php esc_html_e( 'WooCommerce Required', 'zionpe-payments' ); ?></div>
+                            <div class="zionpe-stat-value" style="font-size: 16px; color: #666;">
+                                <?php esc_html_e( 'Install WooCommerce to see revenue stats', 'zionpe-payments' ); ?>
+                            </div>
+                        </div>
+                    </div>
+                <?php else : ?>
+                    <div class="zionpe-widget-stats">
+                        <div class="zionpe-stat-box full-width">
+                            <div class="zionpe-stat-label"><?php esc_html_e( 'Not Connected', 'zionpe-payments' ); ?></div>
+                            <div class="zionpe-stat-value" style="font-size: 16px; color: #666;">
+                                <?php esc_html_e( 'Enter your Site Key to view stats', 'zionpe-payments' ); ?>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
+                <!-- Footer with actions -->
+                <div class="zionpe-widget-footer">
+                    <?php if ( empty( $api_key ) ) : ?>
+                        <a href="<?php echo esc_url( admin_url( 'admin.php?page=zionpe-payments' ) ); ?>" class="zionpe-widget-btn zionpe-widget-btn-primary">
+                            <span class="dashicons dashicons-admin-network"></span>
+                            <?php esc_html_e( 'Connect Account', 'zionpe-payments' ); ?>
+                        </a>
+                    <?php else : ?>
+                        <a href="<?php echo esc_url( admin_url( 'admin.php?page=zionpe-payments' ) ); ?>" class="zionpe-widget-btn zionpe-widget-btn-primary">
+                            <span class="dashicons dashicons-admin-settings"></span>
+                            <?php esc_html_e( 'Settings', 'zionpe-payments' ); ?>
+                        </a>
+                        <button type="button" class="zionpe-refresh-btn" title="<?php esc_attr_e( 'Refresh Stats', 'zionpe-payments' ); ?>">
+                            <span class="dashicons dashicons-update"></span>
+                        </button>
+                    <?php endif; ?>
+                    <a href="https://zionpe.com/dashboard" target="_blank" class="zionpe-widget-btn zionpe-widget-btn-secondary">
+                        <span class="dashicons dashicons-external"></span>
+                        <?php esc_html_e( 'ZionPe Dashboard', 'zionpe-payments' ); ?>
+                    </a>
+                    <a href="https://zionpe.com/contact" target="_blank" class="zionpe-widget-btn zionpe-widget-btn-secondary">
+                        <span class="dashicons dashicons-email"></span>
+                        <?php esc_html_e( 'Contact Support', 'zionpe-payments' ); ?>
+                    </a>
+                </div>
+            </div>
+            <?php
+        }
+
+        /**
+         * AJAX: Get revenue stats for dashboard widget
+         */
+        public function ajax_get_revenue_stats() {
+            check_ajax_referer( 'zionpe_dashboard_nonce', 'nonce' );
+
+            if ( ! current_user_can( 'manage_options' ) ) {
+                wp_send_json_error( array( 'message' => 'Unauthorized' ) );
+            }
+
+            // Check if WooCommerce is active
+            if ( ! class_exists( 'WooCommerce' ) ) {
+                wp_send_json_error( array( 'message' => 'WooCommerce not active' ) );
+            }
+
+            // Get currency symbol
+            $currency = get_woocommerce_currency_symbol();
+
+            // Get today's date range
+            $today_start = gmdate( 'Y-m-d 00:00:00' );
+            $today_end = gmdate( 'Y-m-d 23:59:59' );
+
+            // Get month's date range
+            $month_start = gmdate( 'Y-m-01 00:00:00' );
+            $month_end = gmdate( 'Y-m-t 23:59:59' );
+
+            // Query for ZionPe orders - today
+            $today_orders = wc_get_orders( array(
+                'status' => array( 'completed', 'processing' ),
+                'payment_method' => 'zionpe',
+                'date_created' => $today_start . '...' . $today_end,
+                'return' => 'ids',
+            ) );
+
+            $today_revenue = 0;
+            foreach ( $today_orders as $order_id ) {
+                $order = wc_get_order( $order_id );
+                if ( $order ) {
+                    $today_revenue += $order->get_total();
+                }
+            }
+
+            // Query for ZionPe orders - this month
+            $month_orders = wc_get_orders( array(
+                'status' => array( 'completed', 'processing' ),
+                'payment_method' => 'zionpe',
+                'date_created' => $month_start . '...' . $month_end,
+                'return' => 'ids',
+            ) );
+
+            $month_revenue = 0;
+            foreach ( $month_orders as $order_id ) {
+                $order = wc_get_order( $order_id );
+                if ( $order ) {
+                    $month_revenue += $order->get_total();
+                }
+            }
+
+            // Query for pending ZionPe orders
+            $pending_orders = wc_get_orders( array(
+                'status' => array( 'pending', 'on-hold' ),
+                'payment_method' => 'zionpe',
+                'return' => 'ids',
+            ) );
+
+            $pending_revenue = 0;
+            foreach ( $pending_orders as $order_id ) {
+                $order = wc_get_order( $order_id );
+                if ( $order ) {
+                    $pending_revenue += $order->get_total();
+                }
+            }
+
+            // Query for all-time ZionPe orders
+            $all_orders = wc_get_orders( array(
+                'status' => array( 'completed', 'processing' ),
+                'payment_method' => 'zionpe',
+                'limit' => -1,
+                'return' => 'ids',
+            ) );
+
+            $total_revenue = 0;
+            foreach ( $all_orders as $order_id ) {
+                $order = wc_get_order( $order_id );
+                if ( $order ) {
+                    $total_revenue += $order->get_total();
+                }
+            }
+
+            wp_send_json_success( array(
+                'today_revenue' => $currency . number_format( $today_revenue, 2 ),
+                'today_orders' => count( $today_orders ),
+                'month_revenue' => $currency . number_format( $month_revenue, 2 ),
+                'month_orders' => count( $month_orders ),
+                'pending_revenue' => $currency . number_format( $pending_revenue, 2 ),
+                'pending_orders' => count( $pending_orders ),
+                'total_revenue' => $currency . number_format( $total_revenue, 2 ),
+                'total_orders' => count( $all_orders ),
+            ) );
         }
 
         /**
