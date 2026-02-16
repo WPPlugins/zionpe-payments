@@ -39,6 +39,10 @@
     // Config
     setupTimeout: null,
     currentAmount: 0,
+    selectedPaymentMethodType: null,
+
+    /** Payment method types that require redirect (order created first, then redirect to bank) */
+    REDIRECT_PAYMENT_TYPES: ['pay_by_bank', 'bacs_debit', 'us_bank_account', 'ideal', 'bancontact', 'sofort', 'eps', 'giropay', 'p24', 'acss_debit'],
 
     /**
      * Initialize the checkout handler
@@ -52,8 +56,13 @@
         return;
       }
 
-      console.log('[ZionPe] Initializing checkout handler v1.8.0');
+      console.log('[ZionPe] Initializing checkout handler v1.9.0');
       
+      // Pay by Bank two-step: redirect to "redirect to bank" page
+      if (this.handleRedirectToBankPage()) {
+        return;
+      }
+
       // Check if returning from a redirect payment (Pay By Bank, etc.)
       if (this.checkForRedirectReturn()) {
         return; // Will handle the redirect return
@@ -359,6 +368,10 @@
           } else {
             $errors.empty();
           }
+          if (event.value && event.value.type) {
+            self.selectedPaymentMethodType = event.value.type;
+            console.log('[ZionPe] Selected payment method type:', self.selectedPaymentMethodType);
+          }
         });
 
       } catch (error) {
@@ -453,6 +466,14 @@
         return true;
       }
 
+      // Pay by Bank (and other redirect methods): submit form first to create order, then redirect to bank
+      var isRedirectType = this.selectedPaymentMethodType && this.REDIRECT_PAYMENT_TYPES.indexOf(this.selectedPaymentMethodType) !== -1;
+      if (isRedirectType) {
+        console.log('[ZionPe] Redirect payment method selected, submitting form to create order first');
+        $('#zionpe_redirect_flow').val('1');
+        return true; // Let form submit; server will create order and redirect to bank page
+      }
+
       // Prevent double submit
       if (this.isSubmitting) {
         return false;
@@ -535,6 +556,93 @@
           scrollTop: $errors.offset().top - 100
         }, 300);
       }
+    },
+
+    /**
+     * If we are on the "redirect to bank" step (order created, need to run confirmPayment and redirect).
+     * Fetches client_secret via AJAX, mounts Payment Element, runs confirmPayment.
+     */
+    handleRedirectToBankPage: function() {
+      var self = this;
+      var urlParams = new URLSearchParams(window.location.search);
+      var orderId = urlParams.get('order_id');
+      var orderKey = urlParams.get('order_key');
+      if (urlParams.get('zionpe_redirect') !== '1' || !orderId || !orderKey) {
+        return false;
+      }
+      console.log('[ZionPe] Redirect to bank step: order_id=', orderId);
+      var $wrap = $('#zionpe-card-element').closest('.payment_method_zionpe');
+      if (!$wrap.length) $wrap = $('.woocommerce-order-pay, form.checkout').first();
+      if (!$wrap.length) $wrap = $('body');
+      var $box = $wrap.find('.payment_box').length ? $wrap.find('.payment_box') : $wrap;
+      $box.prepend(
+        '<div id="zionpe-redirect-to-bank" style="background: #e8f5e9; border: 1px solid #4caf50; border-radius: 8px; padding: 20px; margin-bottom: 20px; text-align: center;">' +
+        '<p style="margin: 0; font-size: 16px; color: #2e7d32;"><strong>Redirecting you to your bank...</strong></p>' +
+        '<p style="margin: 8px 0 0 0; color: #666;">Please wait.</p>' +
+        '</div>'
+      );
+      $.ajax({
+        url: zionpe_wc_params.ajax_url,
+        type: 'GET',
+        data: { action: 'zionpe_get_redirect_data', order_id: orderId, order_key: orderKey },
+        dataType: 'json',
+        success: function(res) {
+          if (!res.success || !res.data || !res.data.clientSecret || !res.data.returnUrl) {
+            if ($('#zionpe-redirect-to-bank').length) {
+              $('#zionpe-redirect-to-bank').html(
+                '<p style="margin: 0; color: #c62828;"><strong>Session expired.</strong> Please place your order again.</p>' +
+                '<p style="margin: 8px 0 0 0;"><a href="' + window.location.pathname + '" class="button">Return to checkout</a></p>'
+              );
+            }
+            return;
+          }
+          var data = res.data;
+          if (typeof Stripe === 'undefined') {
+            if ($('#zionpe-redirect-to-bank').length) {
+              $('#zionpe-redirect-to-bank').html('<p style="color: #c62828;">Stripe failed to load. Please refresh the page.</p>');
+            }
+            return;
+          }
+          var opts = {};
+          if (data.connectedAccountId) opts.stripeAccount = data.connectedAccountId;
+          var stripe = Stripe(data.publishableKey || '', opts);
+          var elements = stripe.elements({ clientSecret: data.clientSecret });
+          var paymentElement = elements.create('payment', { layout: 'tabs' });
+          var container = document.getElementById('zionpe-card-element');
+          if (!container) {
+            container = document.createElement('div');
+            container.id = 'zionpe-card-element';
+            container.style.cssText = 'min-height: 40px;';
+            var insert = document.getElementById('zionpe-redirect-to-bank');
+            if (insert && insert.parentNode) insert.parentNode.insertBefore(container, insert.nextSibling);
+          }
+          container.innerHTML = '';
+          paymentElement.mount(container);
+          paymentElement.on('ready', function() {
+            stripe.confirmPayment({
+              elements: elements,
+              confirmParams: { return_url: data.returnUrl },
+              redirect: 'always',
+            }).then(function(result) {
+              if (result.error && $('#zionpe-redirect-to-bank').length) {
+                $('#zionpe-redirect-to-bank').html(
+                  '<p style="margin: 0; color: #c62828;"><strong>Error:</strong> ' + (result.error.message || 'Payment could not be started.') + '</p>' +
+                  '<p style="margin: 8px 0 0 0;"><a href="' + window.location.pathname + '" class="button">Return to checkout</a></p>'
+                );
+              }
+            });
+          });
+        },
+        error: function() {
+          if ($('#zionpe-redirect-to-bank').length) {
+            $('#zionpe-redirect-to-bank').html(
+              '<p style="margin: 0; color: #c62828;"><strong>Could not load payment session.</strong> Please place your order again.</p>' +
+              '<p style="margin: 8px 0 0 0;"><a href="' + window.location.pathname + '" class="button">Return to checkout</a></p>'
+            );
+          }
+        },
+      });
+      return true;
     },
 
     /**

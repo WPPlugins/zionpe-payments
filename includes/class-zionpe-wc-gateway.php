@@ -71,6 +71,9 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         add_action( 'woocommerce_update_options_payment_gateways_' . $this->id, array( $this, 'process_admin_options' ) );
         add_action( 'wp_enqueue_scripts', array( $this, 'payment_scripts' ) );
         add_action( 'woocommerce_api_zionpe_webhook', array( $this, 'webhook' ) );
+        add_action( 'wp_ajax_zionpe_get_redirect_data', array( $this, 'ajax_get_redirect_data' ) );
+        add_action( 'wp_ajax_nopriv_zionpe_get_redirect_data', array( $this, 'ajax_get_redirect_data' ) );
+        add_action( 'woocommerce_thankyou', array( $this, 'thankyou_handle_redirect_payment' ), 5, 1 );
         
         // Add debug info to footer in debug mode
         if ( $this->debug_mode && current_user_can( 'manage_options' ) ) {
@@ -234,14 +237,20 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         echo '<div id="zionpe-card-errors" role="alert" style="color: #dc3545; margin-top: 8px; font-size: 14px;"></div>';
         echo '<input type="hidden" name="zionpe_payment_intent_id" id="zionpe_payment_intent_id" value="" />';
         echo '<input type="hidden" name="zionpe_payment_method_id" id="zionpe_payment_method_id" value="" />';
+        echo '<input type="hidden" name="zionpe_redirect_flow" id="zionpe_redirect_flow" value="" />';
     }
 
     /**
      * Enqueue payment scripts
      */
     public function payment_scripts() {
-        // Only load on checkout page or add payment method page
-        if ( ! is_checkout() && ! is_add_payment_method_page() ) {
+        $is_checkout = is_checkout();
+        $is_order_pay = is_wc_endpoint_url( 'order-pay' );
+        $is_add_payment = is_add_payment_method_page();
+        if ( ! $is_checkout && ! $is_add_payment && ! $is_order_pay ) {
+            return;
+        }
+        if ( $is_order_pay && ! isset( $_GET['zionpe_redirect'] ) ) {
             return;
         }
 
@@ -317,9 +326,14 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
     /**
      * Validate payment fields
+     * For Pay by Bank redirect flow we allow empty payment_intent_id (set by server after redirect).
      */
     public function validate_fields() {
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified by WooCommerce
+        $redirect_flow = isset( $_POST['zionpe_redirect_flow'] ) ? sanitize_text_field( wp_unslash( $_POST['zionpe_redirect_flow'] ) ) : '';
+        if ( '1' === $redirect_flow ) {
+            return true;
+        }
         $payment_intent_id = isset( $_POST['zionpe_payment_intent_id'] ) ? sanitize_text_field( wp_unslash( $_POST['zionpe_payment_intent_id'] ) ) : '';
         if ( empty( $payment_intent_id ) ) {
             wc_add_notice( __( 'Payment error: Please complete the card payment form.', 'zionpe-payments' ), 'error' );
@@ -343,7 +357,13 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         }
 
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified by WooCommerce
+        $redirect_flow = isset( $_POST['zionpe_redirect_flow'] ) ? sanitize_text_field( wp_unslash( $_POST['zionpe_redirect_flow'] ) ) : '';
         $payment_intent_id = isset( $_POST['zionpe_payment_intent_id'] ) ? sanitize_text_field( wp_unslash( $_POST['zionpe_payment_intent_id'] ) ) : '';
+
+        // Pay by Bank (and other redirect) flow: create PaymentIntent with order_id and redirect to bank
+        if ( '1' === $redirect_flow ) {
+            return $this->process_payment_redirect_flow( $order );
+        }
 
         if ( empty( $payment_intent_id ) ) {
             wc_add_notice( __( 'Payment failed: No payment intent received.', 'zionpe-payments' ), 'error' );
@@ -394,6 +414,131 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             'result'   => 'success',
             'redirect' => $redirect_url,
         );
+    }
+
+    /**
+     * Process Pay by Bank (redirect) flow: create PaymentIntent with order_id, store client_secret, redirect to checkout page to run confirmPayment.
+     *
+     * @param WC_Order $order
+     * @return array
+     */
+    private function process_payment_redirect_flow( $order ) {
+        $amount = (float) $order->get_total();
+        $currency = $order->get_currency();
+        $site_url = get_site_url();
+        $customer_email = $order->get_billing_email();
+
+        $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/create-intent';
+        $body = wp_json_encode( array(
+            'siteKey'   => $this->site_key,
+            'amount'    => $amount,
+            'currency'  => $currency,
+            'description' => 'WooCommerce Order #' . $order->get_id(),
+            'siteUrl'   => $site_url,
+            'customerEmail' => $customer_email,
+            'orderId'   => $order->get_id(),
+            'orderKey'  => $order->get_order_key(),
+        ) );
+
+        $response = wp_remote_post( $url, array(
+            'timeout' => 30,
+            'headers' => array( 'Content-Type' => 'application/json' ),
+            'body'    => $body,
+        ) );
+
+        if ( is_wp_error( $response ) ) {
+            wc_add_notice( __( 'Unable to start bank payment. Please try again.', 'zionpe-payments' ), 'error' );
+            return array( 'result' => 'failure' );
+        }
+
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+        if ( empty( $data['success'] ) || empty( $data['clientSecret'] ) ) {
+            $msg = isset( $data['message'] ) ? $data['message'] : __( 'Unable to start bank payment.', 'zionpe-payments' );
+            wc_add_notice( $msg, 'error' );
+            return array( 'result' => 'failure' );
+        }
+
+        $return_url = $this->get_return_url( $order );
+        $transient_key = 'zionpe_redirect_' . $order->get_id() . '_' . $order->get_order_key();
+        set_transient( $transient_key, array(
+            'clientSecret'       => $data['clientSecret'],
+            'returnUrl'          => $return_url,
+            'publishableKey'     => isset( $data['publishableKey'] ) ? $data['publishableKey'] : '',
+            'connectedAccountId' => isset( $data['connectedAccountId'] ) ? $data['connectedAccountId'] : '',
+        ), 600 );
+
+        $redirect_to = $order->get_checkout_payment_url( true );
+        $redirect_to = add_query_arg( array(
+            'zionpe_redirect' => '1',
+            'order_id'        => $order->get_id(),
+            'order_key'       => $order->get_order_key(),
+        ), $redirect_to );
+
+        return array(
+            'result'   => 'success',
+            'redirect' => $redirect_to,
+        );
+    }
+
+    /**
+     * AJAX: Return redirect data (client_secret, returnUrl, etc.) for Pay by Bank flow.
+     * Verifies order_key before returning.
+     */
+    public function ajax_get_redirect_data() {
+        $order_id = isset( $_GET['order_id'] ) ? absint( $_GET['order_id'] ) : 0;
+        $order_key = isset( $_GET['order_key'] ) ? sanitize_text_field( wp_unslash( $_GET['order_key'] ) ) : '';
+        if ( ! $order_id || ! $order_key ) {
+            wp_send_json_error( array( 'message' => __( 'Invalid request.', 'zionpe-payments' ) ) );
+        }
+        $order = wc_get_order( $order_id );
+        if ( ! $order || $order->get_order_key() !== $order_key ) {
+            wp_send_json_error( array( 'message' => __( 'Order not found.', 'zionpe-payments' ) ) );
+        }
+        $transient_key = 'zionpe_redirect_' . $order_id . '_' . $order_key;
+        $data = get_transient( $transient_key );
+        if ( ! $data || empty( $data['clientSecret'] ) ) {
+            wp_send_json_error( array( 'message' => __( 'Redirect session expired. Please place the order again.', 'zionpe-payments' ) ) );
+        }
+        delete_transient( $transient_key );
+        wp_send_json_success( $data );
+    }
+
+    /**
+     * On thank you page: if URL has payment_intent and redirect_status (return from Pay by Bank), verify and complete order.
+     *
+     * @param int $order_id
+     */
+    public function thankyou_handle_redirect_payment( $order_id ) {
+        if ( ! $order_id ) {
+            return;
+        }
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only check
+        $payment_intent = isset( $_GET['payment_intent'] ) ? sanitize_text_field( wp_unslash( $_GET['payment_intent'] ) ) : '';
+        $redirect_status = isset( $_GET['redirect_status'] ) ? sanitize_text_field( wp_unslash( $_GET['redirect_status'] ) ) : '';
+        if ( empty( $payment_intent ) || $redirect_status !== 'succeeded' ) {
+            return;
+        }
+        $order = wc_get_order( $order_id );
+        if ( ! $order || $order->get_payment_method() !== $this->id ) {
+            return;
+        }
+        if ( $order->is_paid() ) {
+            return;
+        }
+        $verify_result = $this->verify_payment( $payment_intent, $order );
+        if ( is_wp_error( $verify_result ) ) {
+            return;
+        }
+        $order->payment_complete( $payment_intent );
+        $order->add_order_note(
+            sprintf(
+                /* translators: %s: Stripe Payment Intent ID */
+                __( 'ZionPe Pay by Bank payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
+                $payment_intent
+            )
+        );
+        $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent );
+        $order->save();
     }
 
     /**
