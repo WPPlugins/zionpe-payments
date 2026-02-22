@@ -1,9 +1,9 @@
 <?php
 /**
  * Plugin Name: ZionPe Payments
- * Plugin URI: https://zionpe.com/wordpress-plugin
- * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.10.0
+ * Plugin URI: https://zionpe.com/zionpe-plugin
+ * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
+ * Version: 1.11.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.10.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.11.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -98,8 +98,9 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             // Declare WooCommerce HPOS compatibility
             add_action( 'before_woocommerce_init', array( $this, 'declare_hpos_compatibility' ) );
 
-            // Plugin action links
+            // Plugin action links and row meta (Docs, Rate)
             add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), array( $this, 'plugin_action_links' ) );
+            add_filter( 'plugin_row_meta', array( $this, 'plugin_row_meta' ), 10, 4 );
 
             // Admin notices
             add_action( 'admin_notices', array( $this, 'admin_notices' ) );
@@ -1384,6 +1385,18 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             $settings_link = '<a href="' . esc_url( admin_url( 'admin.php?page=zionpe-payments' ) ) . '">' . esc_html__( 'Settings', 'zionpe-payments' ) . '</a>';
             array_unshift( $links, $settings_link );
             return $links;
+        }
+
+        /**
+         * Plugin row meta: Docs and Rate (open in new tab)
+         */
+        public function plugin_row_meta( $plugin_meta, $plugin_file, $plugin_data, $status ) {
+            if ( plugin_basename( __FILE__ ) !== $plugin_file ) {
+                return $plugin_meta;
+            }
+            $plugin_meta[] = '<a href="https://docs.zionpe.com/plugins/woocommerce" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Docs', 'zionpe-payments' ) . '</a>';
+            $plugin_meta[] = '<a href="https://wordpress.org/support/plugin/zionpe-payments/reviews/#new-post" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Rate the plugin ★★★★★', 'zionpe-payments' ) . '</a>';
+            return $plugin_meta;
         }
 
         /**

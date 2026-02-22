@@ -197,6 +197,14 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 'default'     => 'no',
                 'description' => __( 'Log debug messages to help troubleshoot issues.', 'zionpe-payments' ),
             ),
+            'review_request' => array(
+                'type'        => 'title',
+                'title'       => '',
+                'description' => '<p style="margin: 12px 0 0 0; padding: 12px; background: #f0f9ff; border-left: 4px solid #0ea5e9; border-radius: 0 6px 6px 0;">' .
+                    esc_html__( 'If you like ZionPe please leave us a ★★★★★ rating. A huge thanks in advance!', 'zionpe-payments' ) .
+                    ' <a href="https://wordpress.org/support/plugin/zionpe-payments/reviews/#new-post" target="_blank" rel="noopener noreferrer" style="font-weight: 600;">' .
+                    esc_html__( 'Rate now', 'zionpe-payments' ) . '</a></p>',
+            ),
         );
     }
 

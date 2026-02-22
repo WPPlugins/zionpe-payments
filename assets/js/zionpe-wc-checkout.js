@@ -56,7 +56,7 @@
         return;
       }
 
-      console.log('[ZionPe] Initializing checkout handler v1.10.0');
+      console.log('[ZionPe] Initializing checkout handler v1.11.0');
       
       // Pay by Bank two-step: redirect to "redirect to bank" page
       if (this.handleRedirectToBankPage()) {

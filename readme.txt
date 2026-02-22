@@ -3,26 +3,27 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.10.0
+Stable tag: 1.11.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Accept Stripe card payments on WordPress and WooCommerce using your ZionPe account.
+Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store—secure, trusted, and easy.
 
 == Description ==
 
-ZionPe Payments is a complete payment solution for WordPress and WooCommerce. Accept credit/debit card payments via Stripe while keeping all billing, invoices, and reporting inside your ZionPe dashboard.
+ZionPe Payments lets you accept online payments on your WordPress and WooCommerce store—credit and debit cards, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid. Secure, trusted, and simple.
 
 **Key Features:**
 
-* **WooCommerce Integration** - Accept payments directly on checkout page
+* **WooCommerce Integration** - Accept payments directly on checkout
+* **Multiple payment methods** - Card, Google Pay, Apple Pay, Pay by Bank, Link, Klarna (toggle what you need)
 * **Standalone Shortcodes** - Add payment forms to any page or post
-* **Stripe Connect** - Payments go directly to your connected Stripe account
-* **3D Secure Support** - Enhanced security for card payments
-* **Multi-currency** - Accept GBP, USD, EUR, and more
+* **Secure & trusted** - Protected payments; funds to your connected account
+* **3D Secure** - Enhanced security for card payments
+* **Multi-currency** - GBP, USD, EUR, and more
 * **Refund Support** - Process refunds from WooCommerce
 * **HPOS Compatible** - Works with WooCommerce High-Performance Order Storage
 
@@ -163,6 +164,13 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.11.0 =
+* Updated plugin description: credit/debit card, Google Pay, Apple Pay, bank transfer; no Stripe mention; secure & trusted
+* FIXED: Visit plugin site link now points to https://zionpe.com/zionpe-plugin
+* NEW: Docs link (opens in new tab) to https://docs.zionpe.com/plugins/woocommerce
+* NEW: Rate the plugin ★★★★★ link (opens in new tab) to WordPress.org reviews
+* NEW: Review request in WooCommerce → Settings → Payments → ZionPe → Manage
 
 = 1.10.0 =
 * NEW: Woo Payments–style payment method toggles (Credit/Debit Card, Bank Transfer, Link, Klarna)
