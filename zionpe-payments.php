@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.11.0
+ * Version: 1.12.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.11.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.12.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -681,7 +681,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                             <span class="dashicons dashicons-update"></span>
                         </button>
                     <?php endif; ?>
-                    <a href="https://zionpe.com/dashboard" target="_blank" class="zionpe-widget-btn zionpe-widget-btn-secondary">
+                    <a href="https://zionpe.com/user-app/zionpe" target="_blank" rel="noopener noreferrer" class="zionpe-widget-btn zionpe-widget-btn-secondary">
                         <span class="dashicons dashicons-external"></span>
                         <?php esc_html_e( 'ZionPe Dashboard', 'zionpe-payments' ); ?>
                     </a>
@@ -1270,7 +1270,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     </h2>
                     <p>
                         <?php esc_html_e( 'Need help? Visit your', 'zionpe-payments' ); ?>
-                        <a href="https://zionpe.com/dashboard" target="_blank"><?php esc_html_e( 'ZionPe Dashboard', 'zionpe-payments' ); ?></a>
+                        <a href="https://zionpe.com/user-app/zionpe" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'ZionPe Dashboard', 'zionpe-payments' ); ?></a>
                         <?php esc_html_e( 'or contact support.', 'zionpe-payments' ); ?>
                     </p>
                 </div>
