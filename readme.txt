@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -163,6 +163,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.10.0 =
+* NEW: Woo Payments–style payment method toggles (Credit/Debit Card, Bank Transfer, Link, Klarna)
+* NEW: Choose which payment options to show in WooCommerce → Settings → Payments → ZionPe → Manage
+* IMPROVED: Checkout form loads faster; only enabled methods appear for a cleaner buyer experience
+* DOCS: Payment Methods section and user app updated
 
 = 1.9.0 =
 * CRITICAL FIX: Pay by Bank – WooCommerce order now created and merchant notified

@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/wordpress-plugin
  * Description: Accept Stripe payments on WordPress and WooCommerce using your ZionPe account. Works with WooCommerce checkout and standalone shortcodes.
- * Version: 1.9.0
+ * Version: 1.10.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.9.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.10.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 

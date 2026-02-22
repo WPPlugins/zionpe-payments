@@ -56,7 +56,7 @@
         return;
       }
 
-      console.log('[ZionPe] Initializing checkout handler v1.9.0');
+      console.log('[ZionPe] Initializing checkout handler v1.10.0');
       
       // Pay by Bank two-step: redirect to "redirect to bank" page
       if (this.handleRedirectToBankPage()) {
@@ -434,23 +434,26 @@
     },
 
     /**
-     * Create payment intent via API
+     * Create payment intent via API (only requested payment methods = faster load, cleaner UI)
      */
     createPaymentIntent: function(amount) {
       var apiUrl = (zionpe_wc_params.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
-      
+      var payload = {
+        siteKey: zionpe_wc_params.site_key,
+        amount: amount,
+        currency: zionpe_wc_params.currency || 'GBP',
+        description: 'WooCommerce Order',
+        source: 'woocommerce',
+      };
+      if (Array.isArray(zionpe_wc_params.enabled_payment_method_types) && zionpe_wc_params.enabled_payment_method_types.length > 0) {
+        payload.paymentMethodTypes = zionpe_wc_params.enabled_payment_method_types;
+      }
       return $.ajax({
         url: apiUrl + '/wp/checkout/create-intent',
         method: 'POST',
         contentType: 'application/json',
         timeout: 30000,
-        data: JSON.stringify({
-          siteKey: zionpe_wc_params.site_key,
-          amount: amount,
-          currency: zionpe_wc_params.currency || 'GBP',
-          description: 'WooCommerce Order',
-          source: 'woocommerce',
-        }),
+        data: JSON.stringify(payload),
       });
     },
 

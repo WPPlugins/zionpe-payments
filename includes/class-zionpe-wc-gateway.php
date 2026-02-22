@@ -161,6 +161,35 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 'desc_tip'    => true,
                 'placeholder' => $this->mask_key( get_option( 'zionpe_api_key', '' ) ),
             ),
+            'payment_methods_heading' => array(
+                'title'       => __( 'Payment methods to show', 'zionpe-payments' ),
+                'type'        => 'title',
+                'description' => __( 'Choose which payment options appear at checkout. Turning off methods you don\'t need makes the form load faster and gives a cleaner experience.', 'zionpe-payments' ),
+            ),
+            'pm_card' => array(
+                'title'   => __( 'Credit/Debit Card', 'zionpe-payments' ),
+                'type'    => 'checkbox',
+                'label'   => __( 'Show card payments (Visa, Mastercard, Amex). Apple Pay and Google Pay appear when supported.', 'zionpe-payments' ),
+                'default' => 'yes',
+            ),
+            'pm_bank' => array(
+                'title'   => __( 'Bank Transfer', 'zionpe-payments' ),
+                'type'    => 'checkbox',
+                'label'   => __( 'Show Pay by Bank / Bank transfer', 'zionpe-payments' ),
+                'default' => 'yes',
+            ),
+            'pm_link' => array(
+                'title'   => __( 'Link', 'zionpe-payments' ),
+                'type'    => 'checkbox',
+                'label'   => __( 'Show Stripe Link (one-click checkout)', 'zionpe-payments' ),
+                'default' => 'yes',
+            ),
+            'pm_klarna' => array(
+                'title'   => __( 'Klarna', 'zionpe-payments' ),
+                'type'    => 'checkbox',
+                'label'   => __( 'Show Klarna (Pay later, instalments)', 'zionpe-payments' ),
+                'default' => 'no',
+            ),
             'debug' => array(
                 'title'       => __( 'Debug Mode', 'zionpe-payments' ),
                 'type'        => 'checkbox',
@@ -169,6 +198,28 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 'description' => __( 'Log debug messages to help troubleshoot issues.', 'zionpe-payments' ),
             ),
         );
+    }
+
+    /**
+     * Get list of enabled Stripe payment method types for checkout.
+     *
+     * @return array
+     */
+    public function get_enabled_payment_method_types() {
+        $types = array();
+        if ( 'yes' === $this->get_option( 'pm_card', 'yes' ) ) {
+            $types[] = 'card';
+        }
+        if ( 'yes' === $this->get_option( 'pm_bank', 'yes' ) ) {
+            $types[] = 'pay_by_bank';
+        }
+        if ( 'yes' === $this->get_option( 'pm_link', 'yes' ) ) {
+            $types[] = 'link';
+        }
+        if ( 'yes' === $this->get_option( 'pm_klarna', 'no' ) ) {
+            $types[] = 'klarna';
+        }
+        return array_unique( $types );
     }
 
     /**
@@ -305,19 +356,20 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             true
         );
 
-        // Pass variables to JS
+        // Pass variables to JS (including enabled payment method types for faster, cleaner checkout)
         wp_localize_script(
             'zionpe-wc-checkout',
             'zionpe_wc_params',
             array(
-                'api_base_url'           => $api_url,
-                'site_key'               => $site_key,
-                'ajax_url'               => admin_url( 'admin-ajax.php' ),
-                'nonce'                  => wp_create_nonce( 'zionpe_checkout_nonce' ),
-                'currency'               => get_woocommerce_currency(),
-                'is_checkout'            => is_checkout() ? 'yes' : 'no',
-                'gateway_id'             => $this->id,
-                'stripe_already_loaded'  => $stripe_already_loaded ? 'yes' : 'no',
+                'api_base_url'                 => $api_url,
+                'site_key'                     => $site_key,
+                'ajax_url'                     => admin_url( 'admin-ajax.php' ),
+                'nonce'                        => wp_create_nonce( 'zionpe_checkout_nonce' ),
+                'currency'                     => get_woocommerce_currency(),
+                'is_checkout'                  => is_checkout() ? 'yes' : 'no',
+                'gateway_id'                   => $this->id,
+                'stripe_already_loaded'         => $stripe_already_loaded ? 'yes' : 'no',
+                'enabled_payment_method_types' => $this->get_enabled_payment_method_types(),
             )
         );
         
@@ -430,14 +482,15 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
         $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/create-intent';
         $body = wp_json_encode( array(
-            'siteKey'   => $this->site_key,
-            'amount'    => $amount,
-            'currency'  => $currency,
-            'description' => 'WooCommerce Order #' . $order->get_id(),
-            'siteUrl'   => $site_url,
-            'customerEmail' => $customer_email,
-            'orderId'   => $order->get_id(),
-            'orderKey'  => $order->get_order_key(),
+            'siteKey'             => $this->site_key,
+            'amount'              => $amount,
+            'currency'            => $currency,
+            'description'         => 'WooCommerce Order #' . $order->get_id(),
+            'siteUrl'             => $site_url,
+            'customerEmail'       => $customer_email,
+            'orderId'             => $order->get_id(),
+            'orderKey'            => $order->get_order_key(),
+            'paymentMethodTypes'   => $this->get_enabled_payment_method_types(),
         ) );
 
         $response = wp_remote_post( $url, array(
