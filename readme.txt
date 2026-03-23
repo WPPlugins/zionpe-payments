@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.12.0
+Stable tag: 1.12.1
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -164,6 +164,15 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.12.1 =
+* FIXED: Payment form "Network error" on checkout after plugin activation
+* FIXED: Payment form loading indefinitely on WooCommerce Blocks checkout
+* NEW: Automatic retry with exponential backoff when payment server is slow or temporarily unavailable
+* IMPROVED: Better error messages — shows specific cause (timeout, connection, server error) instead of generic "Network error"
+* IMPROVED: Added "Retry" button on payment form errors (no full page refresh needed)
+* IMPROVED: CORS preflight caching (24h) reduces checkout latency
+* IMPROVED: Blocks checkout now has proper request timeout (30s) instead of hanging indefinitely
 
 = 1.12.0 =
 * FIXED: ZionPe Dashboard links now point to https://zionpe.com/user-app/zionpe (Help & Support and dashboard widget)

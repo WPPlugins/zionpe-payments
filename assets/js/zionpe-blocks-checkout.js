@@ -17,7 +17,10 @@
     const { decodeEntities } = window.wp.htmlEntities;
     const { getSetting } = window.wc.wcSettings;
 
-    // Get settings from PHP
+    const MAX_RETRIES = 3;
+    const RETRY_BASE_DELAY = 2000;
+    const FETCH_TIMEOUT = 30000;
+
     const settings = getSetting('zionpe_data', {});
     const title = settings.title || 'Credit/Debit Card';
     const description = settings.description || 'Pay securely using your credit or debit card.';
@@ -78,6 +81,46 @@
         try {
             sessionStorage.removeItem('zionpe_blocks_payment_intent');
         } catch (e) {}
+    };
+
+    /**
+     * Fetch with timeout using AbortController
+     */
+    const fetchWithTimeout = (url, options, timeout) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeout || FETCH_TIMEOUT);
+        return fetch(url, { ...options, signal: controller.signal })
+            .finally(() => clearTimeout(timer));
+    };
+
+    /**
+     * Fetch with automatic retry on network/server errors
+     */
+    const fetchWithRetry = async (url, options, retries) => {
+        retries = retries || MAX_RETRIES;
+        for (let attempt = 0; attempt <= retries; attempt++) {
+            try {
+                const response = await fetchWithTimeout(url, options, FETCH_TIMEOUT);
+                if (response.ok || response.status < 500) {
+                    return response;
+                }
+                if (attempt < retries) {
+                    const delay = RETRY_BASE_DELAY * Math.pow(2, attempt);
+                    console.log('[ZionPe Blocks] Server error ' + response.status + ', retrying in ' + delay + 'ms (attempt ' + (attempt + 1) + '/' + retries + ')');
+                    await new Promise(r => setTimeout(r, delay));
+                    continue;
+                }
+                return response;
+            } catch (err) {
+                if (attempt < retries && (err.name === 'AbortError' || err.name === 'TypeError')) {
+                    const delay = RETRY_BASE_DELAY * Math.pow(2, attempt);
+                    console.log('[ZionPe Blocks] Network error, retrying in ' + delay + 'ms (attempt ' + (attempt + 1) + '/' + retries + '):', err.message);
+                    await new Promise(r => setTimeout(r, delay));
+                    continue;
+                }
+                throw err;
+            }
+        }
     };
 
     /**
@@ -162,10 +205,9 @@
                 return;
             }
             
-            // Get config and verify payment
             const apiUrl = (settings.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
             
-            fetch(apiUrl + '/wp/checkout/get-config', {
+            fetchWithRetry(apiUrl + '/wp/checkout/get-config', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ siteKey: settings.site_key || '' }),
@@ -317,8 +359,7 @@
 
                     console.log('[ZionPe Blocks] Creating new payment for', cartTotal, currency);
 
-                    // Create payment intent
-                    const response = await fetch(apiUrl + '/wp/checkout/create-intent', {
+                    const response = await fetchWithRetry(apiUrl + '/wp/checkout/create-intent', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -384,7 +425,13 @@
 
                 } catch (err) {
                     console.error('[ZionPe] Init error:', err);
-                    setError('Failed to load payment form. Please refresh.');
+                    var msg = 'Failed to load payment form. Please refresh the page and try again.';
+                    if (err.name === 'AbortError') {
+                        msg = 'Connection timed out. Please check your internet connection and refresh.';
+                    } else if (err.name === 'TypeError') {
+                        msg = 'Unable to connect to the payment server. Please check your internet connection and refresh.';
+                    }
+                    setError(msg);
                     setIsLoading(false);
                 }
             };

@@ -13,14 +13,12 @@
 (function ($) {
   'use strict';
 
-  // Prevent multiple initializations
   if (window.ZionpeWCCheckoutLoaded) {
     return;
   }
   window.ZionpeWCCheckoutLoaded = true;
 
   var ZionpeWCCheckout = {
-    // State
     stripe: null,
     elements: null,
     paymentElement: null,
@@ -29,63 +27,53 @@
     connectedAccountId: null,
     paymentIntentId: null,
     
-    // Flags
     isSettingUp: false,
     isReady: false,
     isSubmitting: false,
     paymentConfirmed: false,
     isProcessingRedirectReturn: false,
     
-    // Config
     setupTimeout: null,
     currentAmount: 0,
     selectedPaymentMethodType: null,
 
-    /** Payment method types that require redirect (order created first, then redirect to bank) */
+    MAX_RETRIES: 3,
+    RETRY_BASE_DELAY: 2000,
+
     REDIRECT_PAYMENT_TYPES: ['pay_by_bank', 'bacs_debit', 'us_bank_account', 'ideal', 'bancontact', 'sofort', 'eps', 'giropay', 'p24', 'acss_debit'],
 
-    /**
-     * Initialize the checkout handler
-     */
     init: function () {
       var self = this;
 
-      // Check for required params
       if (typeof zionpe_wc_params === 'undefined') {
         console.error('[ZionPe] Missing checkout params');
         return;
       }
 
-      console.log('[ZionPe] Initializing checkout handler v1.12.0');
+      console.log('[ZionPe] Initializing checkout handler v1.12.1');
       
-      // Pay by Bank two-step: redirect to "redirect to bank" page
       if (this.handleRedirectToBankPage()) {
         return;
       }
 
-      // Check if returning from a redirect payment (Pay By Bank, etc.)
       if (this.checkForRedirectReturn()) {
-        return; // Will handle the redirect return
+        return;
       }
 
-      // Bind events - use namespaced events to prevent duplicates
       $(document.body).off('.zionpe').on('updated_checkout.zionpe', function() {
         self.handleCheckoutUpdate();
       });
 
-      // Handle payment method selection
       $(document).off('.zionpe').on('change.zionpe', 'input[name="payment_method"]', function() {
         if ($(this).val() === 'zionpe') {
           self.handlePaymentMethodSelected();
         }
       });
 
-      // Handle form submission
       $('form.checkout').off('.zionpe').on('checkout_place_order_zionpe.zionpe', function(e) {
         return self.handleSubmit(e);
       });
 
-      // Initial setup if ZionPe is already selected
       if ($('#payment_method_zionpe').is(':checked')) {
         this.delayedSetup(300);
       }
@@ -93,21 +81,16 @@
       console.log('[ZionPe] Checkout handler initialized');
     },
 
-    /**
-     * Handle checkout update event
-     */
     handleCheckoutUpdate: function() {
       if (!$('#payment_method_zionpe').is(':checked')) {
         return;
       }
 
-      // Check if we need to reinitialize
       var $container = $('#zionpe-card-element');
       if ($container.length === 0) {
         return;
       }
 
-      // If already ready and element is still mounted, do nothing
       if (this.isReady && this.paymentElement) {
         var hasChildren = $container.find('iframe').length > 0;
         if (hasChildren) {
@@ -116,14 +99,10 @@
         }
       }
 
-      // Reset state if element was unmounted
       this.resetState();
       this.delayedSetup(200);
     },
 
-    /**
-     * Handle payment method selected
-     */
     handlePaymentMethodSelected: function() {
       if (this.isReady) {
         console.log('[ZionPe] Already ready');
@@ -132,13 +111,9 @@
       this.delayedSetup(100);
     },
 
-    /**
-     * Delayed setup to prevent rapid fire
-     */
     delayedSetup: function(delay) {
       var self = this;
       
-      // Clear any pending setup
       if (this.setupTimeout) {
         clearTimeout(this.setupTimeout);
       }
@@ -148,10 +123,6 @@
       }, delay);
     },
 
-    /**
-     * Reset state for re-initialization
-     * Note: We preserve clientSecret to avoid creating duplicate PaymentIntents
-     */
     resetState: function() {
       console.log('[ZionPe] Resetting state (preserving PaymentIntent)');
       this.isReady = false;
@@ -159,25 +130,18 @@
       this.paymentElement = null;
       this.elements = null;
       this.stripe = null;
-      // Don't reset clientSecret - we want to reuse the same PaymentIntent
-      // this.clientSecret = null;
     },
     
-    /**
-     * Get cached PaymentIntent from sessionStorage
-     */
     getCachedPaymentIntent: function(amount) {
       try {
         var cached = sessionStorage.getItem('zionpe_payment_intent');
         if (!cached) return null;
         
         var data = JSON.parse(cached);
-        // Check if amount matches (within 1 cent tolerance)
         if (Math.abs(data.amount - amount) <= 1) {
           console.log('[ZionPe] Using cached PaymentIntent, amount:', data.amount);
           return data;
         }
-        // Amount changed, clear cache
         console.log('[ZionPe] Amount changed from', data.amount, 'to', amount, '- creating new PaymentIntent');
         sessionStorage.removeItem('zionpe_payment_intent');
         return null;
@@ -186,9 +150,6 @@
       }
     },
     
-    /**
-     * Cache PaymentIntent in sessionStorage
-     */
     cachePaymentIntent: function(data) {
       try {
         sessionStorage.setItem('zionpe_payment_intent', JSON.stringify(data));
@@ -197,22 +158,15 @@
       }
     },
     
-    /**
-     * Clear cached PaymentIntent (call after successful payment)
-     */
     clearCachedPaymentIntent: function() {
       try {
         sessionStorage.removeItem('zionpe_payment_intent');
       } catch (e) {}
     },
 
-    /**
-     * Setup the payment form
-     */
     setupPaymentForm: function () {
       var self = this;
 
-      // Guards
       if (this.isReady) {
         console.log('[ZionPe] Already ready, skipping setup');
         return;
@@ -229,7 +183,6 @@
         return;
       }
 
-      // Check Stripe availability
       if (typeof Stripe === 'undefined') {
         console.log('[ZionPe] Waiting for Stripe.js...');
         this.waitForStripe(function() {
@@ -238,14 +191,12 @@
         return;
       }
 
-      // Get cart total
       var cartTotal = this.getCartTotal();
       if (cartTotal <= 0) {
         console.log('[ZionPe] Cart total is 0, waiting...');
         return;
       }
 
-      // Check for cached PaymentIntent first
       var cached = this.getCachedPaymentIntent(cartTotal);
       if (cached && cached.clientSecret) {
         console.log('[ZionPe] Reusing cached PaymentIntent');
@@ -258,7 +209,6 @@
         return;
       }
 
-      // Also check if we already have a clientSecret in memory
       if (this.clientSecret && this.publishableKey && Math.abs(this.currentAmount - cartTotal) <= 1) {
         console.log('[ZionPe] Reusing existing PaymentIntent from memory');
         this.isSettingUp = true;
@@ -266,17 +216,43 @@
         return;
       }
 
-      // Start setup
       this.isSettingUp = true;
       console.log('[ZionPe] Setting up payment form, amount:', cartTotal);
       
       $container.html('<p style="color: #666; margin: 0; font-size: 14px; padding: 10px 0;">Loading secure payment form...</p>');
 
-      // Create payment intent
+      this.createPaymentIntentWithRetry(cartTotal, 0);
+    },
+
+    /**
+     * Create payment intent with automatic retry on failure
+     */
+    createPaymentIntentWithRetry: function(cartTotal, attempt) {
+      var self = this;
+      var $container = $('#zionpe-card-element');
+
+      if (attempt > 0) {
+        console.log('[ZionPe] Retry attempt', attempt, 'of', this.MAX_RETRIES);
+        $container.html(
+          '<p style="color: #666; margin: 0; font-size: 14px; padding: 10px 0;">' +
+          'Loading secure payment form... (retry ' + attempt + '/' + this.MAX_RETRIES + ')' +
+          '</p>'
+        );
+      }
+
       this.createPaymentIntent(cartTotal)
         .done(function(response) {
           if (!response || !response.success) {
-            self.handleSetupError(response ? response.message : 'Failed to create payment intent');
+            var msg = response ? response.message : 'Failed to create payment intent';
+            if (attempt < self.MAX_RETRIES && self.isRetryableError(null, msg)) {
+              var delay = self.RETRY_BASE_DELAY * Math.pow(2, attempt);
+              console.log('[ZionPe] Server error, retrying in', delay, 'ms:', msg);
+              setTimeout(function() {
+                self.createPaymentIntentWithRetry(cartTotal, attempt + 1);
+              }, delay);
+              return;
+            }
+            self.handleSetupError(msg);
             return;
           }
 
@@ -285,7 +261,6 @@
           self.connectedAccountId = response.connectedAccountId;
           self.currentAmount = cartTotal;
           
-          // Cache the PaymentIntent
           self.cachePaymentIntent({
             clientSecret: response.clientSecret,
             publishableKey: response.publishableKey,
@@ -296,13 +271,71 @@
           self.initializeStripeElements($container);
         })
         .fail(function(xhr, status, error) {
-          self.handleSetupError('Network error: ' + error);
+          if (attempt < self.MAX_RETRIES) {
+            var delay = self.RETRY_BASE_DELAY * Math.pow(2, attempt);
+            console.log('[ZionPe] Request failed (attempt', attempt + 1, '), retrying in', delay, 'ms. Status:', status, 'Error:', error);
+            setTimeout(function() {
+              self.createPaymentIntentWithRetry(cartTotal, attempt + 1);
+            }, delay);
+            return;
+          }
+
+          var errorMessage = self.getDetailedErrorMessage(xhr, status, error);
+          self.handleSetupError(errorMessage);
         });
     },
 
     /**
-     * Initialize Stripe Elements
+     * Determine if an error is worth retrying
      */
+    isRetryableError: function(xhr, message) {
+      if (message && /configuration|site key|not enabled|not found/i.test(message)) {
+        return false;
+      }
+      return true;
+    },
+
+    /**
+     * Get a user-friendly error message from the AJAX failure details
+     */
+    getDetailedErrorMessage: function(xhr, status, error) {
+      if (status === 'timeout') {
+        return 'Connection timed out. Please check your internet connection and try again.';
+      }
+
+      if (status === 'abort') {
+        return 'Request was cancelled. Please try again.';
+      }
+
+      if (xhr && xhr.status === 0) {
+        return 'Unable to connect to the payment server. Please check your internet connection and try again.';
+      }
+
+      if (xhr && xhr.status >= 500) {
+        var serverMsg = '';
+        try {
+          var resp = JSON.parse(xhr.responseText);
+          serverMsg = resp.message || '';
+        } catch (e) {}
+        return serverMsg || 'Payment server is temporarily unavailable. Please try again in a moment.';
+      }
+
+      if (xhr && xhr.status >= 400 && xhr.status < 500) {
+        var clientMsg = '';
+        try {
+          var resp2 = JSON.parse(xhr.responseText);
+          clientMsg = resp2.message || '';
+        } catch (e) {}
+        return clientMsg || 'Payment configuration error. Please contact the store owner.';
+      }
+
+      if (!error || error === '') {
+        return 'Unable to connect to the payment server. Please check your internet connection and try again.';
+      }
+
+      return 'Connection error: ' + error;
+    },
+
     initializeStripeElements: function($container) {
       var self = this;
 
@@ -336,10 +369,8 @@
           layout: 'tabs',
         });
 
-        // Clear container and mount
         $container.empty();
         
-        // Mount with error handling
         try {
           this.paymentElement.mount($container[0]);
         } catch (mountError) {
@@ -348,14 +379,12 @@
           return;
         }
 
-        // Handle ready event
         this.paymentElement.on('ready', function() {
           self.isSettingUp = false;
           self.isReady = true;
           console.log('[ZionPe] Payment form ready!');
         });
 
-        // Handle errors
         this.paymentElement.on('loaderror', function(event) {
           console.error('[ZionPe] Load error:', event.error);
           self.handleSetupError(event.error ? event.error.message : 'Failed to load');
@@ -380,26 +409,33 @@
       }
     },
 
-    /**
-     * Handle setup errors
-     */
     handleSetupError: function(message) {
       console.error('[ZionPe] Setup error:', message);
       this.isSettingUp = false;
       this.isReady = false;
       
+      var self = this;
       var $container = $('#zionpe-card-element');
       $container.html(
         '<div style="padding: 15px; background: #fee; border: 1px solid #fcc; border-radius: 4px; color: #c00;">' +
         '<strong>Payment form error:</strong><br>' + message +
-        '<br><br><a href="javascript:location.reload()" style="color: #0066cc;">Click here to refresh</a>' +
+        '<br><br><a href="#" id="zionpe-retry-btn" style="color: #0066cc; cursor: pointer;">Click here to retry</a>' +
+        ' &nbsp;|&nbsp; <a href="javascript:location.reload()" style="color: #0066cc;">Refresh page</a>' +
         '</div>'
       );
+      
+      $container.find('#zionpe-retry-btn').on('click', function(e) {
+        e.preventDefault();
+        self.clientSecret = null;
+        self.publishableKey = null;
+        self.connectedAccountId = null;
+        self.currentAmount = 0;
+        self.clearCachedPaymentIntent();
+        self.resetState();
+        self.setupPaymentForm();
+      });
     },
 
-    /**
-     * Wait for Stripe.js to load
-     */
     waitForStripe: function(callback) {
       var attempts = 0;
       var maxAttempts = 50;
@@ -417,9 +453,6 @@
       }, 200);
     },
 
-    /**
-     * Get cart total
-     */
     getCartTotal: function() {
       var $total = $('.order-total .woocommerce-Price-amount bdi').first();
       if ($total.length === 0) {
@@ -433,9 +466,6 @@
       return 0;
     },
 
-    /**
-     * Create payment intent via API (only requested payment methods = faster load, cleaner UI)
-     */
     createPaymentIntent: function(amount) {
       var apiUrl = (zionpe_wc_params.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
       var payload = {
@@ -457,32 +487,25 @@
       });
     },
 
-    /**
-     * Handle form submission
-     */
     handleSubmit: function(e) {
       var self = this;
 
-      // Already confirmed, let form submit
       if (this.paymentConfirmed && this.paymentIntentId) {
         console.log('[ZionPe] Payment confirmed, submitting form');
         return true;
       }
 
-      // Pay by Bank (and other redirect methods): submit form first to create order, then redirect to bank
       var isRedirectType = this.selectedPaymentMethodType && this.REDIRECT_PAYMENT_TYPES.indexOf(this.selectedPaymentMethodType) !== -1;
       if (isRedirectType) {
         console.log('[ZionPe] Redirect payment method selected, submitting form to create order first');
         $('#zionpe_redirect_flow').val('1');
-        return true; // Let form submit; server will create order and redirect to bank page
+        return true;
       }
 
-      // Prevent double submit
       if (this.isSubmitting) {
         return false;
       }
 
-      // Check if ready
       if (!this.stripe || !this.elements || !this.isReady) {
         alert('Payment form is not ready. Please wait a moment and try again.');
         return false;
@@ -491,7 +514,6 @@
       this.isSubmitting = true;
       console.log('[ZionPe] Processing payment...');
 
-      // Block form
       var $form = $('form.checkout');
       if (typeof $form.block === 'function') {
         $form.block({
@@ -500,7 +522,6 @@
         });
       }
 
-      // Confirm payment with Stripe
       this.stripe.confirmPayment({
         elements: this.elements,
         confirmParams: {
@@ -524,10 +545,8 @@
           self.paymentIntentId = result.paymentIntent.id;
           $('#zionpe_payment_intent_id').val(result.paymentIntent.id);
           
-          // Clear cached PaymentIntent so next order creates new one
           self.clearCachedPaymentIntent();
 
-          // Submit the form
           self.isSubmitting = false;
           if (typeof $form.unblock === 'function') {
             $form.unblock();
@@ -546,14 +565,10 @@
       return false;
     },
 
-    /**
-     * Show error message
-     */
     showError: function(message) {
       var $errors = $('#zionpe-card-errors');
       $errors.html('<span style="color: #dc3545; display: block; padding: 10px 0;">' + message + '</span>');
       
-      // Scroll to error
       if ($errors.length && $errors.offset()) {
         $('html, body').animate({
           scrollTop: $errors.offset().top - 100
@@ -561,10 +576,6 @@
       }
     },
 
-    /**
-     * If we are on the "redirect to bank" step (order created, need to run confirmPayment and redirect).
-     * Fetches client_secret via AJAX, mounts Payment Element, runs confirmPayment.
-     */
     handleRedirectToBankPage: function() {
       var self = this;
       var urlParams = new URLSearchParams(window.location.search);
@@ -648,9 +659,6 @@
       return true;
     },
 
-    /**
-     * Check if returning from a redirect-based payment (Pay By Bank, etc.)
-     */
     checkForRedirectReturn: function() {
       var self = this;
       var urlParams = new URLSearchParams(window.location.search);
@@ -658,20 +666,17 @@
       var paymentIntentClientSecret = urlParams.get('payment_intent_client_secret');
       var redirectStatus = urlParams.get('redirect_status');
       
-      // If no payment_intent in URL, not a redirect return
       if (!paymentIntentParam) {
         return false;
       }
       
       console.log('[ZionPe] Detected redirect return, payment_intent:', paymentIntentParam, 'status:', redirectStatus);
       
-      // Prevent multiple processing
       if (this.isProcessingRedirectReturn) {
         return true;
       }
       this.isProcessingRedirectReturn = true;
       
-      // Show processing message
       var $form = $('form.checkout');
       if ($form.length) {
         $form.prepend(
@@ -682,15 +687,11 @@
         );
       }
       
-      // Process the redirect return
       this.handleRedirectReturn(paymentIntentParam, paymentIntentClientSecret, redirectStatus);
       
       return true;
     },
 
-    /**
-     * Handle redirect return from bank payment
-     */
     handleRedirectReturn: function(paymentIntentId, clientSecret, status) {
       var self = this;
       
@@ -701,20 +702,15 @@
         return;
       }
       
-      // Wait for Stripe to load, then verify the payment
       this.waitForStripe(function() {
         self.verifyRedirectPayment(paymentIntentId, clientSecret);
       });
     },
 
-    /**
-     * Verify payment after redirect
-     */
     verifyRedirectPayment: function(paymentIntentId, clientSecret) {
       var self = this;
       var apiUrl = (zionpe_wc_params.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
       
-      // First, get the Stripe publishable key and connected account from our API
       $.ajax({
         url: apiUrl + '/wp/checkout/get-config',
         method: 'POST',
@@ -729,7 +725,6 @@
             return;
           }
           
-          // Initialize Stripe with the correct account
           var stripeOptions = {};
           if (configResponse.connectedAccountId) {
             stripeOptions.stripeAccount = configResponse.connectedAccountId;
@@ -737,7 +732,6 @@
           
           var stripeInstance = Stripe(configResponse.publishableKey, stripeOptions);
           
-          // Retrieve and check the payment intent status
           stripeInstance.retrievePaymentIntent(clientSecret).then(function(result) {
             if (result.error) {
               console.error('[ZionPe] Error retrieving payment intent:', result.error);
@@ -749,19 +743,14 @@
             console.log('[ZionPe] Payment intent status:', paymentIntent.status);
             
             if (paymentIntent.status === 'succeeded') {
-              // Payment successful! Submit the order
               self.completeOrderAfterRedirect(paymentIntentId);
             } else if (paymentIntent.status === 'processing') {
-              // Payment is still processing (common for bank payments)
               self.showRedirectProcessing(paymentIntentId);
             } else if (paymentIntent.status === 'requires_payment_method') {
-              // User cancelled at bank or payment method failed
               self.showRedirectError('Payment was cancelled or declined by your bank. Please try again or use a different payment method.');
             } else if (paymentIntent.status === 'canceled') {
-              // Payment explicitly cancelled
               self.showRedirectError('Payment was cancelled. Please try again.');
             } else if (paymentIntent.status === 'requires_action') {
-              // Still needs action - might need to redirect again
               self.showRedirectError('Additional authentication required. Please try again.');
             } else {
               self.showRedirectError('Payment was not completed. Please try again or use a different payment method.');
@@ -775,55 +764,41 @@
       });
     },
 
-    /**
-     * Complete the WooCommerce order after successful redirect payment
-     */
     completeOrderAfterRedirect: function(paymentIntentId) {
       var self = this;
       
       console.log('[ZionPe] Completing order with payment intent:', paymentIntentId);
       
-      // Update the processing message
       $('#zionpe-redirect-processing').html(
         '<p style="margin: 0; font-size: 16px; color: #2e7d32;"><strong>Payment confirmed!</strong></p>' +
         '<p style="margin: 8px 0 0 0; color: #666;">Creating your order...</p>'
       );
       
-      // Set the payment intent ID in the hidden field
       $('#zionpe_payment_intent_id').val(paymentIntentId);
       
-      // Mark payment as confirmed
       this.paymentConfirmed = true;
       this.paymentIntentId = paymentIntentId;
       
-      // Clear cached PaymentIntent so next order creates new one
       this.clearCachedPaymentIntent();
       
-      // Select ZionPe payment method if not selected
       var $zionpeRadio = $('#payment_method_zionpe');
       if ($zionpeRadio.length && !$zionpeRadio.is(':checked')) {
         $zionpeRadio.prop('checked', true).trigger('change');
       }
       
-      // Clean up URL (remove payment params)
       var cleanUrl = window.location.href.split('?')[0];
       if (window.history && window.history.replaceState) {
         window.history.replaceState({}, document.title, cleanUrl);
       }
       
-      // Submit the checkout form via AJAX
       var $form = $('form.checkout');
       if ($form.length) {
-        // Trigger WooCommerce checkout submission
         $form.submit();
       } else {
         self.showRedirectError('Unable to complete order. Please contact support.');
       }
     },
 
-    /**
-     * Show processing message for bank payments that are still processing
-     */
     showRedirectProcessing: function(paymentIntentId) {
       $('#zionpe-redirect-processing').html(
         '<p style="margin: 0; font-size: 16px; color: #ff9800;"><strong>Payment is being processed by your bank</strong></p>' +
@@ -834,9 +809,6 @@
       );
     },
 
-    /**
-     * Show error for redirect payment failure
-     */
     showRedirectError: function(message) {
       var $processing = $('#zionpe-redirect-processing');
       if ($processing.length) {
@@ -854,7 +826,6 @@
         );
       }
       
-      // Clean up URL
       var cleanUrl = window.location.href.split('?')[0];
       if (window.history && window.history.replaceState) {
         window.history.replaceState({}, document.title, cleanUrl);
@@ -862,7 +833,6 @@
     }
   };
 
-  // Initialize on document ready
   $(function() {
     ZionpeWCCheckout.init();
   });
