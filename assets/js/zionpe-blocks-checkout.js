@@ -346,7 +346,7 @@
                                 applePay: 'auto',
                                 googlePay: 'auto',
                             },
-                            paymentMethodOrder: ['card', 'google_pay', 'apple_pay'],
+                            paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
                         });
                         
                         setStripe(stripeInstance);
@@ -359,16 +359,21 @@
 
                     console.log('[ZionPe Blocks] Creating new payment for', cartTotal, currency);
 
+                    const intentPayload = {
+                        siteKey: siteKey,
+                        amount: cartTotal,
+                        currency: currency.toLowerCase(),
+                        customerEmail: billing.billingAddress?.email || '',
+                        siteUrl: window.location.origin,
+                    };
+                    if (Array.isArray(settings.enabled_payment_method_types) && settings.enabled_payment_method_types.length > 0) {
+                        intentPayload.paymentMethodTypes = settings.enabled_payment_method_types;
+                    }
+
                     const response = await fetchWithRetry(apiUrl + '/wp/checkout/create-intent', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            siteKey: siteKey,
-                            amount: cartTotal,
-                            currency: currency.toLowerCase(),
-                            customerEmail: billing.billingAddress?.email || '',
-                            siteUrl: window.location.origin,
-                        }),
+                        body: JSON.stringify(intentPayload),
                     });
 
                     const data = await response.json();
@@ -404,15 +409,13 @@
                         },
                     });
 
-                    // Create Payment Element - DISABLE Link to prevent auto-payment
                     const paymentEl = elementsInstance.create('payment', {
                         layout: 'tabs',
                         wallets: {
                             applePay: 'auto',
                             googlePay: 'auto',
                         },
-                        // Disable Link to prevent saved card auto-payment issues
-                        paymentMethodOrder: ['card', 'google_pay', 'apple_pay'],
+                        paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
                     });
 
                     setStripe(stripeInstance);

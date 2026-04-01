@@ -50,7 +50,7 @@
         return;
       }
 
-      console.log('[ZionPe] Initializing checkout handler v1.12.1');
+      console.log('[ZionPe] Initializing checkout handler v1.13.0');
       
       if (this.handleRedirectToBankPage()) {
         return;
@@ -367,6 +367,11 @@
 
         this.paymentElement = this.elements.create('payment', {
           layout: 'tabs',
+          wallets: {
+            applePay: 'auto',
+            googlePay: 'auto',
+          },
+          paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
         });
 
         $container.empty();
@@ -621,7 +626,11 @@
           if (data.connectedAccountId) opts.stripeAccount = data.connectedAccountId;
           var stripe = Stripe(data.publishableKey || '', opts);
           var elements = stripe.elements({ clientSecret: data.clientSecret });
-          var paymentElement = elements.create('payment', { layout: 'tabs' });
+          var paymentElement = elements.create('payment', {
+            layout: 'tabs',
+            wallets: { applePay: 'auto', googlePay: 'auto' },
+            paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
+          });
           var container = document.getElementById('zionpe-card-element');
           if (!container) {
             container = document.createElement('div');

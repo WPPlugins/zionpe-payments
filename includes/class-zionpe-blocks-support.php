@@ -110,6 +110,7 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
             'api_base_url' => $api_url,
             'site_key'     => $site_key,
             'currency'     => get_woocommerce_currency(),
+            'enabled_payment_method_types' => $this->gateway ? $this->gateway->get_enabled_payment_method_types() : array( 'card' ),
         );
     }
 }

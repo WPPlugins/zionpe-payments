@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.12.1
+Stable tag: 1.13.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -164,6 +164,14 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.13.0 =
+* FIXED: Google Pay and Apple Pay not showing on WooCommerce classic checkout
+* FIXED: Link and Pay by Bank tabs missing from checkout payment form
+* FIXED: Blocks checkout not sending enabled payment method types to server
+* IMPROVED: Explicit wallets config (applePay: auto, googlePay: auto) on Payment Element for reliable display on Connect accounts
+* IMPROVED: paymentMethodOrder now includes card, Google Pay, Apple Pay, and Link in correct order
+* IMPROVED: Blocks checkout now passes merchant-enabled payment methods to create-intent API
 
 = 1.12.1 =
 * FIXED: Payment form "Network error" on checkout after plugin activation
