@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.13.0
+Stable tag: 1.14.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -164,6 +164,11 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.14.0 =
+* ACTION REQUIRED: Paste your Site Secret in WooCommerce > Payments > ZionPe. Refunds now require it and will fail without it.
+* SECURITY: Refund and verify-payment requests are HMAC-signed with your Site Secret. The public Site Key alone can no longer refund your orders.
+* ADDED: "ZionPe Site Secret" setting in the gateway settings
 
 = 1.13.0 =
 * FIXED: Google Pay and Apple Pay not showing on WooCommerce classic checkout

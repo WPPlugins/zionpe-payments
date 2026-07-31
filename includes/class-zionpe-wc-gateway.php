@@ -121,6 +121,34 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Site Secret — gateway setting first, then the main plugin option.
+     */
+    private function get_site_secret() {
+        $gateway_secret = $this->get_option( 'site_secret', '' );
+        if ( ! empty( $gateway_secret ) ) {
+            return $gateway_secret;
+        }
+        return get_option( 'zionpe_site_secret', '' );
+    }
+
+    /**
+     * Headers for server-to-server ZionPe calls, HMAC-signed with the Site
+     * Secret. The Site KEY is public (it is rendered into checkout markup), so
+     * ZionPe refuses unsigned calls on routes that move money.
+     * Signature = HMAC_SHA256( secret, "<unix timestamp>.<raw json body>" ).
+     */
+    private function zionpe_signed_headers( $body ) {
+        $headers = array( 'Content-Type' => 'application/json' );
+        $secret  = trim( (string) $this->get_site_secret() );
+        if ( '' !== $secret ) {
+            $ts = (string) time();
+            $headers['X-ZionPe-Timestamp'] = $ts;
+            $headers['X-ZionPe-Signature'] = hash_hmac( 'sha256', $ts . '.' . $body, $secret );
+        }
+        return $headers;
+    }
+
+    /**
      * Initialize Gateway Settings Form Fields
      */
     public function init_form_fields() {
@@ -160,6 +188,13 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 'default'     => '',
                 'desc_tip'    => true,
                 'placeholder' => $this->mask_key( get_option( 'zionpe_api_key', '' ) ),
+            ),
+            'site_secret' => array(
+                'title'       => __( 'ZionPe Site Secret', 'zionpe-payments' ),
+                'type'        => 'password',
+                'description' => __( 'Required for refunds. Copy it from ZionPe → WooCommerce settings. The Site Key alone is public, so ZionPe rejects unsigned refund requests.', 'zionpe-payments' ),
+                'default'     => '',
+                'desc_tip'    => true,
             ),
             'payment_methods_heading' => array(
                 'title'       => __( 'Payment methods to show', 'zionpe-payments' ),
@@ -612,18 +647,18 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     private function verify_payment( $payment_intent_id, $order ) {
         $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/verify-payment';
 
+        $verify_body = wp_json_encode( array(
+            'siteKey'         => $this->site_key,
+            'paymentIntentId' => $payment_intent_id,
+            'orderId'         => $order->get_id(),
+            'orderTotal'      => $order->get_total(),
+            'currency'        => $order->get_currency(),
+        ) );
+
         $response = wp_remote_post( $url, array(
-            'timeout'     => 30,
-            'headers'     => array(
-                'Content-Type' => 'application/json',
-            ),
-            'body'        => wp_json_encode( array(
-                'siteKey'         => $this->site_key,
-                'paymentIntentId' => $payment_intent_id,
-                'orderId'         => $order->get_id(),
-                'orderTotal'      => $order->get_total(),
-                'currency'        => $order->get_currency(),
-            ) ),
+            'timeout' => 30,
+            'headers' => $this->zionpe_signed_headers( $verify_body ),
+            'body'    => $verify_body,
         ) );
 
         if ( is_wp_error( $response ) ) {
@@ -667,17 +702,17 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
         $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/refund';
 
+        $refund_body = wp_json_encode( array(
+            'siteKey'         => $this->site_key,
+            'paymentIntentId' => $payment_intent_id,
+            'amount'          => $amount,
+            'reason'          => $reason,
+        ) );
+
         $response = wp_remote_post( $url, array(
-            'timeout'     => 30,
-            'headers'     => array(
-                'Content-Type' => 'application/json',
-            ),
-            'body'        => wp_json_encode( array(
-                'siteKey'         => $this->site_key,
-                'paymentIntentId' => $payment_intent_id,
-                'amount'          => $amount,
-                'reason'          => $reason,
-            ) ),
+            'timeout' => 30,
+            'headers' => $this->zionpe_signed_headers( $refund_body ),
+            'body'    => $refund_body,
         ) );
 
         if ( is_wp_error( $response ) ) {
