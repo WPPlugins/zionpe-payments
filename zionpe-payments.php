@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.14.0
+ * Version: 1.15.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.14.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.15.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -263,9 +263,41 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     echo '<div class="notice notice-warning"><p><strong>ZionPe:</strong> ' . esc_html__( 'Please enter your ZionPe Site Key to start accepting payments.', 'zionpe-payments' ) . '</p></div>';
                 }
             }
+
+            // Nudge for the Site Secret: without it, refunds fail and
+            // server-to-server calls run in reduced-security mode.
+            $this->maybe_show_site_secret_notice( $screen );
             
             // Show update notice on all admin pages
             $this->show_update_notice();
+        }
+
+        /**
+         * Warn when the gateway is configured but no Site Secret is set.
+         * Shown only on ZionPe, plugins and WooCommerce settings screens.
+         */
+        private function maybe_show_site_secret_notice( $screen ) {
+            if ( ! $screen || ! current_user_can( 'manage_options' ) ) {
+                return;
+            }
+            $relevant_screens = array( 'toplevel_page_zionpe-payments', 'plugins', 'woocommerce_page_wc-settings' );
+            if ( ! in_array( $screen->id, $relevant_screens, true ) ) {
+                return;
+            }
+            // Only nag once the gateway is actually usable (Site Key present).
+            $gateway_settings = get_option( 'woocommerce_zionpe_settings', array() );
+            $site_key = ! empty( $gateway_settings['site_key'] ) ? $gateway_settings['site_key'] : get_option( self::OPTION_API_KEY, '' );
+            if ( empty( $site_key ) ) {
+                return;
+            }
+            $site_secret = ! empty( $gateway_settings['site_secret'] ) ? $gateway_settings['site_secret'] : get_option( 'zionpe_site_secret', '' );
+            if ( ! empty( $site_secret ) ) {
+                return;
+            }
+            $settings_url = admin_url( 'admin.php?page=wc-settings&tab=checkout&section=zionpe' );
+            echo '<div class="notice notice-warning"><p><strong>ZionPe:</strong> ' .
+                esc_html__( 'Your Site Secret is not set. Refunds will fail and payment verification runs in reduced-security mode. Copy the Site Secret from your ZionPe dashboard (WooCommerce settings) and paste it into', 'zionpe-payments' ) .
+                ' <a href="' . esc_url( $settings_url ) . '">' . esc_html__( 'WooCommerce → Settings → Payments → ZionPe', 'zionpe-payments' ) . '</a>.</p></div>';
         }
 
         /**

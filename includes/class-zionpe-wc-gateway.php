@@ -469,7 +469,40 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         $verify_result = $this->verify_payment( $payment_intent_id, $order );
 
         if ( is_wp_error( $verify_result ) ) {
+            // Always leave a trace on the order — the card was already
+            // confirmed in the browser, so a silent Pending order hides a
+            // charged customer from the merchant.
+            $order->add_order_note(
+                sprintf(
+                    /* translators: 1: Error message, 2: Stripe Payment Intent ID */
+                    __( 'ZionPe payment verification failed: %1$s (Payment Intent: %2$s)', 'zionpe-payments' ),
+                    $verify_result->get_error_message(),
+                    $payment_intent_id
+                )
+            );
+
+            // Communication errors (API unreachable / malformed response) are
+            // NOT a payment failure verdict: the charge almost certainly went
+            // through. Hold the order instead of letting WooCommerce cancel it
+            // and re-sell the stock, and let the customer through to the
+            // Thank-You page.
+            $error_code = $verify_result->get_error_code();
+            if ( in_array( $error_code, array( 'zionpe_api_error', 'zionpe_invalid_response' ), true ) ) {
+                $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
+                $order->update_status(
+                    'on-hold',
+                    __( 'ZionPe: payment was confirmed by the customer\'s bank but could not be verified with ZionPe. Check the payment in your ZionPe dashboard, then mark the order as Processing.', 'zionpe-payments' )
+                );
+                $order->save();
+                WC()->cart->empty_cart();
+                return array(
+                    'result'   => 'success',
+                    'redirect' => $this->get_return_url( $order ),
+                );
+            }
+
             wc_add_notice( $verify_result->get_error_message(), 'error' );
+            $order->save();
             return array( 'result' => 'failure' );
         }
 
@@ -623,6 +656,15 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         }
         $verify_result = $this->verify_payment( $payment_intent, $order );
         if ( is_wp_error( $verify_result ) ) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: 1: Error message, 2: Stripe Payment Intent ID */
+                    __( 'ZionPe payment verification failed on return from bank: %1$s (Payment Intent: %2$s)', 'zionpe-payments' ),
+                    $verify_result->get_error_message(),
+                    $payment_intent
+                )
+            );
+            $order->save();
             return;
         }
         $order->payment_complete( $payment_intent );

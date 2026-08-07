@@ -533,12 +533,13 @@
                     
                     // Confirm payment
                     // IMPORTANT: Return URL must be checkout page (NOT order-received!)
-                    // So we can verify payment status and handle failures properly
+                    // So we can verify payment status and handle failures properly.
+                    // Use the CURRENT page — the checkout is not always at /checkout/.
                     const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
                         elements,
                         clientSecret,
                         confirmParams: {
-                            return_url: window.location.origin + '/checkout/',
+                            return_url: window.location.origin + window.location.pathname,
                             payment_method_data: {
                                 billing_details: {
                                     name: (billingAddr.first_name + ' ' + billingAddr.last_name).trim(),

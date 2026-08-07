@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.14.0
+Stable tag: 1.15.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -164,6 +164,13 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.15.0 =
+* CRITICAL FIX: Orders no longer stay in "Pending Payment" after a successful card payment when no Site Secret is configured. Payment verification completes, the order moves to Processing, customers reach the Thank You page, and order emails are sent.
+* FIXED: Failed payment verification now writes a note on the order with the exact reason, so merchants can see what happened.
+* FIXED: If ZionPe cannot be reached during verification after the card was charged, the order is placed On Hold (instead of being auto-cancelled and re-selling stock) and the customer still reaches the Thank You page.
+* FIXED: Pay by Bank / redirect payments now return to the real checkout page even when it is not at /checkout/.
+* ADDED: Admin notice when the Site Secret is missing — refunds require it and verification runs in reduced-security mode without it.
 
 = 1.14.0 =
 * ACTION REQUIRED: Paste your Site Secret in WooCommerce > Payments > ZionPe. Refunds now require it and will fail without it.
