@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.15.0
+Stable tag: 1.15.1
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -164,6 +164,11 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.15.1 =
+* NEW: Site Secret is now shown on your ZionPe dashboard (WordPress Plugin page) with a copy button — no more hunting for it.
+* NEW: When you save the gateway settings with a Site Secret, the plugin instantly verifies it with ZionPe and shows "Site Secret verified — active and working" (or a clear error if it does not match).
+* NEW: Your ZionPe dashboard shows an "Active" badge once the secret is verified from your store.
 
 = 1.15.0 =
 * CRITICAL FIX: Orders no longer stay in "Pending Payment" after a successful card payment when no Site Secret is configured. Payment verification completes, the order moves to Processing, customers reach the Thank You page, and order emails are sent.

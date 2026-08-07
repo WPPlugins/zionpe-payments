@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.15.0
+ * Version: 1.15.1
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.15.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.15.1' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -262,6 +262,17 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 if ( empty( $api_key ) ) {
                     echo '<div class="notice notice-warning"><p><strong>ZionPe:</strong> ' . esc_html__( 'Please enter your ZionPe Site Key to start accepting payments.', 'zionpe-payments' ) . '</p></div>';
                 }
+            }
+
+            // Result of the Site Secret handshake run when gateway settings
+            // were just saved — success confirmation or actionable failure.
+            $secret_check = get_transient( 'zionpe_secret_check' );
+            if ( $secret_check && is_array( $secret_check ) && ! empty( $secret_check['message'] ) ) {
+                delete_transient( 'zionpe_secret_check' );
+                $status = isset( $secret_check['status'] ) ? $secret_check['status'] : 'unknown';
+                $class  = 'ok' === $status ? 'notice-success' : ( 'fail' === $status ? 'notice-error' : 'notice-warning' );
+                $icon   = 'ok' === $status ? '✅' : ( 'fail' === $status ? '❌' : '⚠️' );
+                echo '<div class="notice ' . esc_attr( $class ) . ' is-dismissible"><p><strong>' . esc_html( $icon ) . ' ZionPe:</strong> ' . esc_html( $secret_check['message'] ) . '</p></div>';
             }
 
             // Nudge for the Site Secret: without it, refunds fail and

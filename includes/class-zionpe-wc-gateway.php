@@ -149,6 +149,63 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * After the merchant saves gateway settings, test the Site Secret with a
+     * signed handshake so they get an immediate "active and working" (or a
+     * clear failure) instead of finding out on their first refund.
+     */
+    public function process_admin_options() {
+        $saved = parent::process_admin_options();
+
+        // Re-read fresh values — the parent just persisted them.
+        $this->init_settings();
+        $site_key = $this->get_site_key();
+        $secret   = trim( (string) $this->get_site_secret() );
+
+        if ( '' === $site_key || '' === $secret ) {
+            delete_transient( 'zionpe_secret_check' );
+            return $saved;
+        }
+
+        $body     = wp_json_encode( array(
+            'siteKey' => $site_key,
+            'siteUrl' => get_site_url(),
+        ) );
+        $response = wp_remote_post( rtrim( $this->get_api_url(), '/' ) . '/wp/checkout/verify-secret', array(
+            'timeout' => 20,
+            'headers' => $this->zionpe_signed_headers( $body ),
+            'body'    => $body,
+        ) );
+
+        if ( is_wp_error( $response ) ) {
+            set_transient( 'zionpe_secret_check', array(
+                'status'  => 'unknown',
+                'message' => __( 'Settings saved, but the Site Secret could not be checked (ZionPe unreachable). It will be verified on your next payment.', 'zionpe-payments' ),
+            ), 5 * MINUTE_IN_SECONDS );
+            return $saved;
+        }
+
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+        if ( ! empty( $data['success'] ) ) {
+            set_transient( 'zionpe_secret_check', array(
+                'status'  => 'ok',
+                'message' => __( 'Site Secret verified — signed requests are active and working. Refunds and full-security payment verification are enabled.', 'zionpe-payments' ),
+            ), 5 * MINUTE_IN_SECONDS );
+        } else {
+            $msg = isset( $data['message'] ) ? $data['message'] : __( 'The Site Secret does not match this account.', 'zionpe-payments' );
+            set_transient( 'zionpe_secret_check', array(
+                'status'  => 'fail',
+                'message' => sprintf(
+                    /* translators: %s: error message from ZionPe */
+                    __( 'Site Secret check failed: %s Copy it again from your ZionPe dashboard (WordPress Plugin page).', 'zionpe-payments' ),
+                    $msg
+                ),
+            ), 5 * MINUTE_IN_SECONDS );
+        }
+
+        return $saved;
+    }
+
+    /**
      * Initialize Gateway Settings Form Fields
      */
     public function init_form_fields() {
