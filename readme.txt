@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.15.1
+Stable tag: 1.16.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -71,20 +71,28 @@ Add payment forms to any page or post:
 
 **Parameters:**
 
-* `amount` (required) - Payment amount in main currency units (e.g., 100 = £100.00)
+* `amount` (optional) - Fixed payment amount in main currency units (e.g., 100 = £100.00)
+* `amounts` (optional) - Comma-separated preset amounts shown as buttons (e.g., "10,25,50")
+* `custom_amount` (optional) - yes/no, lets customers type their own amount. Default: yes when `amounts` is set or `amount` is empty
+* `min_amount` (optional) - Minimum custom amount. Default: 1
+* `title` (optional) - Heading shown above the form
+* `button_text` (optional) - Custom button label (e.g., "Donate") — the amount is appended automatically
+* `collect_email` (optional) - yes/no, ask for the customer's email for their receipt. Default: yes
 * `currency` (optional) - Currency code: GBP, USD, EUR, etc. Default: GBP
 * `description` (optional) - Description shown during checkout
 
+Provide at least one of `amount`, `amounts`, or `custom_amount="yes"`.
+
 **Examples:**
 
-GBP payment:
+Fixed price:
 `[zionpe_payment amount="50" currency="GBP" description="Consulting Fee"]`
 
-USD payment:
-`[zionpe_payment amount="199" currency="USD" description="Premium Package"]`
+Donation form with preset and custom amounts:
+`[zionpe_payment amounts="10,25,50" custom_amount="yes" title="Support our work" button_text="Donate" currency="GBP"]`
 
-EUR payment:
-`[zionpe_payment amount="75" currency="EUR" description="Monthly Subscription"]`
+"Pay what you want" (custom amount only):
+`[zionpe_payment custom_amount="yes" min_amount="5" currency="USD" description="Tip jar"]`
 
 == External Services ==
 
@@ -164,6 +172,15 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.16.0 =
+* NEW: Donation-style shortcode forms — preset amount buttons (amounts="10,25,50"), custom amount input (custom_amount="yes"), minimum amount, optional title and custom button text (e.g. "Donate").
+* NEW: Optional customer email field on shortcode forms (collect_email, default on) — powers Stripe receipts and shows the customer on your merchant notification.
+* FIXED: The "Success Message" setting is now actually shown after shortcode payments (it was ignored before).
+* FIXED: The "Redirect URL after payment" setting now works for shortcode payments.
+* FIXED: Bank-redirect payments (3D Secure, Pay by Bank, Klarna) returning to the page now show a clear payment result instead of an empty form, and the merchant notification email is sent.
+* FIXED: If Stripe.js cannot load, the form now shows an error instead of silently waiting forever.
+* IMPROVED: Pay button shows the live amount (e.g. "Pay £25.00" / "Donate • £25.00").
 
 = 1.15.1 =
 * NEW: Site Secret is now shown on your ZionPe dashboard (WordPress Plugin page) with a copy button — no more hunting for it.

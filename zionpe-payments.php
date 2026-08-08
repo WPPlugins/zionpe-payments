@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.15.1
+ * Version: 1.16.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.15.1' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.16.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1294,15 +1294,27 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                         <?php esc_html_e( 'Shortcode Usage', 'zionpe-payments' ); ?>
                     </h2>
                     <p><?php esc_html_e( 'Use shortcodes to add payment forms to any page or post:', 'zionpe-payments' ); ?></p>
+                    <p style="margin-bottom:4px;"><strong><?php esc_html_e( 'Fixed price:', 'zionpe-payments' ); ?></strong></p>
                     <div class="zionpe-code-box">
                         <code>[zionpe_payment amount="100" currency="GBP" description="Product Name"]</code>
                     </div>
+                    <p style="margin:12px 0 4px;"><strong><?php esc_html_e( 'Donation form (preset amounts + custom amount):', 'zionpe-payments' ); ?></strong></p>
+                    <div class="zionpe-code-box">
+                        <code>[zionpe_payment amounts="10,25,50" custom_amount="yes" title="Support our work" button_text="Donate" currency="GBP"]</code>
+                    </div>
                     <h4><?php esc_html_e( 'Parameters:', 'zionpe-payments' ); ?></h4>
                     <ul>
-                        <li><strong>amount</strong> - <?php esc_html_e( 'Payment amount (e.g., 100 = £100)', 'zionpe-payments' ); ?></li>
+                        <li><strong>amount</strong> - <?php esc_html_e( 'Fixed payment amount (e.g., 100 = £100)', 'zionpe-payments' ); ?></li>
+                        <li><strong>amounts</strong> - <?php esc_html_e( 'Comma-separated preset amounts shown as buttons (e.g., 10,25,50)', 'zionpe-payments' ); ?></li>
+                        <li><strong>custom_amount</strong> - <?php esc_html_e( 'yes/no — let customers type their own amount (default: yes when amounts is set)', 'zionpe-payments' ); ?></li>
+                        <li><strong>min_amount</strong> - <?php esc_html_e( 'Minimum custom amount (default: 1)', 'zionpe-payments' ); ?></li>
+                        <li><strong>title</strong> - <?php esc_html_e( 'Optional heading above the form (e.g., "Support our work")', 'zionpe-payments' ); ?></li>
+                        <li><strong>button_text</strong> - <?php esc_html_e( 'Custom button label (e.g., "Donate") — amount is appended automatically', 'zionpe-payments' ); ?></li>
+                        <li><strong>collect_email</strong> - <?php esc_html_e( 'yes/no — ask for the customer\'s email for their receipt (default: yes)', 'zionpe-payments' ); ?></li>
                         <li><strong>currency</strong> - <?php esc_html_e( 'Currency code: GBP, USD, EUR (default: GBP)', 'zionpe-payments' ); ?></li>
                         <li><strong>description</strong> - <?php esc_html_e( 'Payment description', 'zionpe-payments' ); ?></li>
                     </ul>
+                    <p class="description"><?php esc_html_e( 'The Success Message and Redirect URL configured above are applied to every shortcode form.', 'zionpe-payments' ); ?></p>
                 </div>
 
                 <!-- Help & Support -->
@@ -1345,13 +1357,35 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
          */
         public function render_payment_shortcode( $atts ) {
             $atts = shortcode_atts( array(
-                'amount' => '',
-                'currency' => 'GBP',
-                'description' => '',
+                'amount'        => '',
+                'currency'      => 'GBP',
+                'description'   => '',
+                'amounts'       => '',   // preset pills, e.g. "10,25,50"
+                'custom_amount' => '',   // yes|no — defaults to yes when amounts set or amount empty
+                'min_amount'    => '1',
+                'title'         => '',
+                'button_text'   => '',
+                'collect_email' => 'yes',
             ), $atts, 'zionpe_payment' );
 
-            if ( empty( $atts['amount'] ) ) {
-                return '<p class="zionpe-error">' . esc_html__( 'ZionPe: Please provide an amount.', 'zionpe-payments' ) . '</p>';
+            // Presets: positive numbers only, max 6 pills.
+            $presets = array();
+            foreach ( explode( ',', (string) $atts['amounts'] ) as $p ) {
+                $p = floatval( trim( $p ) );
+                if ( $p > 0 && count( $presets ) < 6 ) {
+                    $presets[] = $p;
+                }
+            }
+
+            // Custom amount defaults on when presets exist or no fixed amount given.
+            $custom_amount = $atts['custom_amount'];
+            if ( '' === $custom_amount ) {
+                $custom_amount = ( ! empty( $presets ) || empty( $atts['amount'] ) ) ? 'yes' : 'no';
+            }
+            $custom_amount = ( 'yes' === $custom_amount ) ? 'yes' : 'no';
+
+            if ( empty( $atts['amount'] ) && empty( $presets ) && 'yes' !== $custom_amount ) {
+                return '<p class="zionpe-error">' . esc_html__( 'ZionPe: Please provide an amount, amounts presets, or enable custom_amount.', 'zionpe-payments' ) . '</p>';
             }
 
             wp_enqueue_script( 'stripe-js' );
@@ -1365,9 +1399,17 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             ob_start();
             ?>
             <div class="zionpe-payment-wrapper" style="max-width: 400px; margin: 20px 0;">
+                <?php if ( ! empty( $atts['title'] ) ) : ?>
+                    <h3 class="zionpe-payment-title" style="margin: 0 0 12px 0; font-size: 18px;"><?php echo esc_html( sanitize_text_field( $atts['title'] ) ); ?></h3>
+                <?php endif; ?>
                 <div id="<?php echo esc_attr( $container_id ); ?>" class="zionpe-payment-form"
                     data-zionpe-mode="checkout"
                     data-zionpe-amount="<?php echo esc_attr( floatval( $atts['amount'] ) ); ?>"
+                    data-zionpe-amounts="<?php echo esc_attr( implode( ',', $presets ) ); ?>"
+                    data-zionpe-custom-amount="<?php echo esc_attr( $custom_amount ); ?>"
+                    data-zionpe-min-amount="<?php echo esc_attr( floatval( $atts['min_amount'] ) ); ?>"
+                    data-zionpe-button-text="<?php echo esc_attr( sanitize_text_field( $atts['button_text'] ) ); ?>"
+                    data-zionpe-collect-email="<?php echo esc_attr( 'no' === $atts['collect_email'] ? 'no' : 'yes' ); ?>"
                     data-zionpe-currency="<?php echo esc_attr( strtoupper( sanitize_text_field( $atts['currency'] ) ) ); ?>"
                     data-zionpe-description="<?php echo esc_attr( sanitize_text_field( $atts['description'] ) ); ?>"
                     data-zionpe-api-base="<?php echo esc_attr( $api_base_url ); ?>"
