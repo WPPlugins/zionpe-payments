@@ -328,12 +328,29 @@
           description: description || document.title,
           siteUrl: window.location.origin,
         };
+        var pmTypes = (attr('pm-types') || '')
+          .split(',')
+          .map(function (s) { return s.trim(); })
+          .filter(Boolean);
+        if (pmTypes.length) payload.paymentMethodTypes = pmTypes;
         if (emailInput && emailInput.value) payload.customerEmail = emailInput.value.trim();
 
         var pi = await fetchPaymentIntent(config, payload);
         state.stripe = Stripe(pi.publishableKey, pi.connectedAccountId ? { stripeAccount: pi.connectedAccountId } : {});
-        state.elements = state.stripe.elements({ clientSecret: pi.clientSecret });
-        state.paymentElement = state.elements.create('payment');
+        state.elements = state.stripe.elements({
+          clientSecret: pi.clientSecret,
+          appearance: {
+            theme: 'stripe',
+            variables: { colorPrimary: '#111827', borderRadius: '8px' },
+          },
+        });
+        // Tabs layout keeps the form compact — one method visible at a time
+        // instead of a long vertical accordion.
+        state.paymentElement = state.elements.create('payment', {
+          layout: { type: 'tabs' },
+          wallets: { applePay: 'auto', googlePay: 'auto' },
+          paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
+        });
         state.paymentElement.on('ready', function () {
           state.elementReady = true;
           showMessage(containerId, '', false);

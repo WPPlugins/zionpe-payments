@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.16.0
+Stable tag: 1.17.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,13 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.17.0 =
+* NEW: Shortcode Builder in WordPress → ZionPe — build your payment/donation form visually and copy the ready-made shortcode.
+* IMPROVED: Shortcode forms are wider (560px) with a cleaner white card, and the payment methods now show as compact tabs instead of one long vertical list.
+* IMPROVED: Dashboard revenue widget now includes payment-form (shortcode/donation) revenue, not just WooCommerce orders — with a clear "Store currency: GBP (£)" line so figures are unambiguous.
+* IMPROVED: Dashboard revenue widget appears at the top of the dashboard by default on new installs.
+* FIXED: Revenue widget now works on sites without WooCommerce (shows payment-form revenue).
 
 = 1.16.0 =
 * NEW: Donation-style shortcode forms — preset amount buttons (amounts="10,25,50"), custom amount input (custom_amount="yes"), minimum amount, optional title and custom button text (e.g. "Donate").

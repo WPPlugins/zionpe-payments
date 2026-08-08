@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.16.0
+ * Version: 1.17.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.16.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.17.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -426,10 +426,17 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 return;
             }
             
+            // context 'side' + priority 'high' pins the widget to the TOP of
+            // the right-hand column by default — merchants should not have to
+            // drag it up from the bottom on a fresh install.
             wp_add_dashboard_widget(
                 'zionpe_payments_dashboard_widget',
                 '<span class="dashicons dashicons-credit-card" style="color: #f5c518;"></span> ZionPe Payments',
-                array( $this, 'render_dashboard_widget' )
+                array( $this, 'render_dashboard_widget' ),
+                null,
+                null,
+                'side',
+                'high'
             );
         }
 
@@ -616,24 +623,29 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                                         '<div class=\"zionpe-stat-box\">' +
                                             '<div class=\"zionpe-stat-label\">Today\\'s Revenue</div>' +
                                             '<div class=\"zionpe-stat-value success\">' + d.today_revenue + '</div>' +
-                                            '<div class=\"zionpe-stat-subtext\">' + d.today_orders + ' orders</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.today_sub + '</div>' +
                                         '</div>' +
                                         '<div class=\"zionpe-stat-box\">' +
                                             '<div class=\"zionpe-stat-label\">This Month</div>' +
                                             '<div class=\"zionpe-stat-value\">' + d.month_revenue + '</div>' +
-                                            '<div class=\"zionpe-stat-subtext\">' + d.month_orders + ' orders</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.month_sub + '</div>' +
                                         '</div>' +
                                         '<div class=\"zionpe-stat-box\">' +
                                             '<div class=\"zionpe-stat-label\">Pending Payments</div>' +
                                             '<div class=\"zionpe-stat-value pending\">' + d.pending_revenue + '</div>' +
-                                            '<div class=\"zionpe-stat-subtext\">' + d.pending_orders + ' orders</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.pending_sub + '</div>' +
                                         '</div>' +
                                         '<div class=\"zionpe-stat-box\">' +
                                             '<div class=\"zionpe-stat-label\">Total Revenue</div>' +
                                             '<div class=\"zionpe-stat-value\">' + d.total_revenue + '</div>' +
-                                            '<div class=\"zionpe-stat-subtext\">All time via ZionPe</div>' +
+                                            '<div class=\"zionpe-stat-subtext\">' + d.total_sub + '</div>' +
                                         '</div>' +
                                     '</div>';
+                                    if (d.notes && d.notes.length) {
+                                        html += '<div style=\"padding:8px 15px 10px;font-size:11px;color:#777;line-height:1.5;border-top:1px solid #eee;background:#fff;\">' +
+                                            d.notes.map(function(n){ return '<div>' + n + '</div>'; }).join('') +
+                                        '</div>';
+                                    }
                                     container.html(html);
                                 } else {
                                     container.html('<div class=\"zionpe-widget-loading\"><p>' + (response.data.message || 'Could not load stats') + '</p></div>');
@@ -680,21 +692,12 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     </p>
                 </div>
 
-                <!-- Stats Container (loaded via AJAX) -->
-                <?php if ( ! empty( $api_key ) && $woo_active ) : ?>
+                <!-- Stats Container (loaded via AJAX; works with or without WooCommerce) -->
+                <?php if ( ! empty( $api_key ) ) : ?>
                     <div id="zionpe-stats-container">
                         <div class="zionpe-widget-loading">
                             <span class="spinner is-active"></span>
                             <p><?php esc_html_e( 'Loading stats...', 'zionpe-payments' ); ?></p>
-                        </div>
-                    </div>
-                <?php elseif ( ! $woo_active ) : ?>
-                    <div class="zionpe-widget-stats">
-                        <div class="zionpe-stat-box full-width">
-                            <div class="zionpe-stat-label"><?php esc_html_e( 'WooCommerce Required', 'zionpe-payments' ); ?></div>
-                            <div class="zionpe-stat-value" style="font-size: 16px; color: #666;">
-                                <?php esc_html_e( 'Install WooCommerce to see revenue stats', 'zionpe-payments' ); ?>
-                            </div>
                         </div>
                     </div>
                 <?php else : ?>
@@ -740,6 +743,44 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         /**
          * AJAX: Get revenue stats for dashboard widget
          */
+        /**
+         * Shortcode/donation-form payments never create WooCommerce orders, so
+         * the widget fetches them from ZionPe. Server-to-server + revenue data
+         * → HMAC-signed with the Site Secret; without a secret this quietly
+         * returns null and the widget shows WooCommerce figures only.
+         */
+        private function fetch_shortcode_stats( $site_key ) {
+            $gateway_settings = get_option( 'woocommerce_zionpe_settings', array() );
+            $secret = ! empty( $gateway_settings['site_secret'] ) ? $gateway_settings['site_secret'] : get_option( 'zionpe_site_secret', '' );
+            $secret = trim( (string) $secret );
+            if ( '' === $secret || '' === $site_key ) {
+                return null;
+            }
+
+            $api_base = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+            $body     = wp_json_encode( array( 'siteKey' => $site_key ) );
+            $ts       = (string) time();
+
+            $response = wp_remote_post( rtrim( $api_base, '/' ) . '/wp/checkout/site-stats', array(
+                'timeout' => 15,
+                'headers' => array(
+                    'Content-Type'        => 'application/json',
+                    'X-ZionPe-Timestamp'  => $ts,
+                    'X-ZionPe-Signature'  => hash_hmac( 'sha256', $ts . '.' . $body, $secret ),
+                ),
+                'body'    => $body,
+            ) );
+
+            if ( is_wp_error( $response ) ) {
+                return null;
+            }
+            $data = json_decode( wp_remote_retrieve_body( $response ), true );
+            if ( empty( $data['success'] ) || ! isset( $data['currencies'] ) || ! is_array( $data['currencies'] ) ) {
+                return null;
+            }
+            return $data['currencies'];
+        }
+
         public function ajax_get_revenue_stats() {
             check_ajax_referer( 'zionpe_dashboard_nonce', 'nonce' );
 
@@ -747,94 +788,149 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 wp_send_json_error( array( 'message' => 'Unauthorized' ) );
             }
 
-            // Check if WooCommerce is active
-            if ( ! class_exists( 'WooCommerce' ) ) {
-                wp_send_json_error( array( 'message' => 'WooCommerce not active' ) );
+            $woo_active = class_exists( 'WooCommerce' );
+
+            // Store currency drives every figure in the widget so the merchant
+            // knows exactly which currency they are looking at.
+            if ( $woo_active ) {
+                $currency_code = get_woocommerce_currency();
+                $currency      = get_woocommerce_currency_symbol();
+            } else {
+                $currency_code = 'GBP';
+                $currency      = '£';
             }
-
-            // Get currency symbol
-            $currency = get_woocommerce_currency_symbol();
-
-            // Get today's date range
-            $today_start = gmdate( 'Y-m-d 00:00:00' );
-            $today_end = gmdate( 'Y-m-d 23:59:59' );
-
-            // Get month's date range
-            $month_start = gmdate( 'Y-m-01 00:00:00' );
-            $month_end = gmdate( 'Y-m-t 23:59:59' );
-
-            // Query for ZionPe orders - today
-            $today_orders = wc_get_orders( array(
-                'status' => array( 'completed', 'processing' ),
-                'payment_method' => 'zionpe',
-                'date_created' => $today_start . '...' . $today_end,
-                'return' => 'ids',
-            ) );
 
             $today_revenue = 0;
-            foreach ( $today_orders as $order_id ) {
-                $order = wc_get_order( $order_id );
-                if ( $order ) {
-                    $today_revenue += $order->get_total();
-                }
-            }
-
-            // Query for ZionPe orders - this month
-            $month_orders = wc_get_orders( array(
-                'status' => array( 'completed', 'processing' ),
-                'payment_method' => 'zionpe',
-                'date_created' => $month_start . '...' . $month_end,
-                'return' => 'ids',
-            ) );
-
             $month_revenue = 0;
-            foreach ( $month_orders as $order_id ) {
-                $order = wc_get_order( $order_id );
-                if ( $order ) {
-                    $month_revenue += $order->get_total();
-                }
-            }
-
-            // Query for pending ZionPe orders
-            $pending_orders = wc_get_orders( array(
-                'status' => array( 'pending', 'on-hold' ),
-                'payment_method' => 'zionpe',
-                'return' => 'ids',
-            ) );
-
             $pending_revenue = 0;
-            foreach ( $pending_orders as $order_id ) {
-                $order = wc_get_order( $order_id );
-                if ( $order ) {
-                    $pending_revenue += $order->get_total();
+            $total_revenue = 0;
+            $today_orders = array();
+            $month_orders = array();
+            $pending_orders = array();
+            $all_orders = array();
+
+            if ( $woo_active ) {
+                $today_start = gmdate( 'Y-m-d 00:00:00' );
+                $today_end   = gmdate( 'Y-m-d 23:59:59' );
+                $month_start = gmdate( 'Y-m-01 00:00:00' );
+                $month_end   = gmdate( 'Y-m-t 23:59:59' );
+
+                $today_orders = wc_get_orders( array(
+                    'status' => array( 'completed', 'processing' ),
+                    'payment_method' => 'zionpe',
+                    'date_created' => $today_start . '...' . $today_end,
+                    'return' => 'ids',
+                ) );
+                foreach ( $today_orders as $order_id ) {
+                    $order = wc_get_order( $order_id );
+                    if ( $order ) {
+                        $today_revenue += $order->get_total();
+                    }
+                }
+
+                $month_orders = wc_get_orders( array(
+                    'status' => array( 'completed', 'processing' ),
+                    'payment_method' => 'zionpe',
+                    'date_created' => $month_start . '...' . $month_end,
+                    'return' => 'ids',
+                ) );
+                foreach ( $month_orders as $order_id ) {
+                    $order = wc_get_order( $order_id );
+                    if ( $order ) {
+                        $month_revenue += $order->get_total();
+                    }
+                }
+
+                $pending_orders = wc_get_orders( array(
+                    'status' => array( 'pending', 'on-hold' ),
+                    'payment_method' => 'zionpe',
+                    'return' => 'ids',
+                ) );
+                foreach ( $pending_orders as $order_id ) {
+                    $order = wc_get_order( $order_id );
+                    if ( $order ) {
+                        $pending_revenue += $order->get_total();
+                    }
+                }
+
+                $all_orders = wc_get_orders( array(
+                    'status' => array( 'completed', 'processing' ),
+                    'payment_method' => 'zionpe',
+                    'limit' => -1,
+                    'return' => 'ids',
+                ) );
+                foreach ( $all_orders as $order_id ) {
+                    $order = wc_get_order( $order_id );
+                    if ( $order ) {
+                        $total_revenue += $order->get_total();
+                    }
                 }
             }
 
-            // Query for all-time ZionPe orders
-            $all_orders = wc_get_orders( array(
-                'status' => array( 'completed', 'processing' ),
-                'payment_method' => 'zionpe',
-                'limit' => -1,
-                'return' => 'ids',
-            ) );
+            // Shortcode/donation-form payments (from ZionPe, store currency
+            // only — other currencies are surfaced as a note, never mixed in).
+            $form_today = 0;
+            $form_today_count = 0;
+            $form_month = 0;
+            $form_month_count = 0;
+            $form_total = 0;
+            $form_total_count = 0;
+            $other_currency_total = array();
 
-            $total_revenue = 0;
-            foreach ( $all_orders as $order_id ) {
-                $order = wc_get_order( $order_id );
-                if ( $order ) {
-                    $total_revenue += $order->get_total();
+            $site_key = get_option( self::OPTION_API_KEY, '' );
+            $shortcode_stats = $this->fetch_shortcode_stats( $site_key );
+            if ( is_array( $shortcode_stats ) ) {
+                foreach ( $shortcode_stats as $row ) {
+                    if ( ! is_array( $row ) || empty( $row['currency'] ) ) {
+                        continue;
+                    }
+                    if ( strtoupper( $row['currency'] ) === strtoupper( $currency_code ) ) {
+                        $form_today       += floatval( $row['today'] );
+                        $form_today_count += intval( $row['todayCount'] );
+                        $form_month       += floatval( $row['month'] );
+                        $form_month_count += intval( $row['monthCount'] );
+                        $form_total       += floatval( $row['total'] );
+                        $form_total_count += intval( $row['totalCount'] );
+                    } elseif ( floatval( $row['total'] ) > 0 ) {
+                        $other_currency_total[] = strtoupper( $row['currency'] ) . ' ' . number_format( floatval( $row['total'] ), 2 );
+                    }
                 }
+            }
+
+            $sub = function( $orders, $forms ) {
+                $parts = array();
+                if ( $orders > 0 || $forms === 0 ) {
+                    /* translators: %d: number of WooCommerce orders */
+                    $parts[] = sprintf( _n( '%d order', '%d orders', $orders, 'zionpe-payments' ), $orders );
+                }
+                if ( $forms > 0 ) {
+                    /* translators: %d: number of payment-form payments */
+                    $parts[] = sprintf( _n( '%d form payment', '%d form payments', $forms, 'zionpe-payments' ), $forms );
+                }
+                return implode( ' · ', $parts );
+            };
+
+            $notes = array();
+            /* translators: 1: currency code, 2: currency symbol */
+            $notes[] = sprintf( __( 'Store currency: %1$s (%2$s)', 'zionpe-payments' ), $currency_code, html_entity_decode( $currency ) );
+            if ( ! empty( $other_currency_total ) ) {
+                /* translators: %s: comma-separated other-currency totals */
+                $notes[] = sprintf( __( 'Not included (other currencies): %s', 'zionpe-payments' ), implode( ', ', $other_currency_total ) );
+            }
+            if ( null === $shortcode_stats ) {
+                $notes[] = __( 'Payment-form revenue needs your Site Secret (WooCommerce → Payments → ZionPe).', 'zionpe-payments' );
             }
 
             wp_send_json_success( array(
-                'today_revenue' => $currency . number_format( $today_revenue, 2 ),
-                'today_orders' => count( $today_orders ),
-                'month_revenue' => $currency . number_format( $month_revenue, 2 ),
-                'month_orders' => count( $month_orders ),
+                'today_revenue'   => $currency . number_format( $today_revenue + $form_today, 2 ),
+                'today_sub'       => $sub( count( $today_orders ), $form_today_count ),
+                'month_revenue'   => $currency . number_format( $month_revenue + $form_month, 2 ),
+                'month_sub'       => $sub( count( $month_orders ), $form_month_count ),
                 'pending_revenue' => $currency . number_format( $pending_revenue, 2 ),
-                'pending_orders' => count( $pending_orders ),
-                'total_revenue' => $currency . number_format( $total_revenue, 2 ),
-                'total_orders' => count( $all_orders ),
+                'pending_sub'     => $sub( count( $pending_orders ), 0 ),
+                'total_revenue'   => $currency . number_format( $total_revenue + $form_total, 2 ),
+                'total_sub'       => __( 'All time via ZionPe', 'zionpe-payments' ) . ( $form_total_count > 0 ? ' · ' . $sub( count( $all_orders ), $form_total_count ) : '' ),
+                'notes'           => $notes,
             ) );
         }
 
@@ -1287,6 +1383,144 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     <?php submit_button( __( 'Save Settings', 'zionpe-payments' ), 'primary large', 'submit', true ); ?>
                 </form>
 
+                <!-- Shortcode Builder -->
+                <div class="zionpe-card">
+                    <h2>
+                        <span class="dashicons dashicons-admin-tools"></span>
+                        <?php esc_html_e( 'Shortcode Builder', 'zionpe-payments' ); ?>
+                    </h2>
+                    <p><?php esc_html_e( 'Build your payment form here — the shortcode updates live. Copy it into any page or post.', 'zionpe-payments' ); ?></p>
+
+                    <?php $store_currency = function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : 'GBP'; ?>
+                    <table class="form-table" role="presentation" style="margin-top:0;">
+                        <tr>
+                            <th scope="row"><?php esc_html_e( 'Form type', 'zionpe-payments' ); ?></th>
+                            <td>
+                                <label style="margin-right:16px;"><input type="radio" name="zionpe_sb_type" value="fixed" checked> <?php esc_html_e( 'Fixed price', 'zionpe-payments' ); ?></label>
+                                <label><input type="radio" name="zionpe_sb_type" value="flex"> <?php esc_html_e( 'Donation / flexible amount', 'zionpe-payments' ); ?></label>
+                            </td>
+                        </tr>
+                        <tr class="zionpe-sb-fixed-row">
+                            <th scope="row"><label for="zionpe_sb_amount"><?php esc_html_e( 'Amount', 'zionpe-payments' ); ?></label></th>
+                            <td><input type="number" id="zionpe_sb_amount" min="0" step="0.01" value="100" class="small-text" style="width:120px;"></td>
+                        </tr>
+                        <tr class="zionpe-sb-flex-row" style="display:none;">
+                            <th scope="row"><label for="zionpe_sb_amounts"><?php esc_html_e( 'Preset amounts', 'zionpe-payments' ); ?></label></th>
+                            <td>
+                                <input type="text" id="zionpe_sb_amounts" value="10,25,50" class="regular-text" style="max-width:220px;">
+                                <p class="description"><?php esc_html_e( 'Comma-separated, shown as buttons (max 6).', 'zionpe-payments' ); ?></p>
+                            </td>
+                        </tr>
+                        <tr class="zionpe-sb-flex-row" style="display:none;">
+                            <th scope="row"><?php esc_html_e( 'Custom amount', 'zionpe-payments' ); ?></th>
+                            <td>
+                                <label><input type="checkbox" id="zionpe_sb_custom" checked> <?php esc_html_e( 'Let customers enter their own amount', 'zionpe-payments' ); ?></label>
+                                <span style="margin-left:14px;"><?php esc_html_e( 'Minimum:', 'zionpe-payments' ); ?> <input type="number" id="zionpe_sb_min" min="0" step="0.01" value="1" class="small-text" style="width:80px;"></span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><label for="zionpe_sb_currency"><?php esc_html_e( 'Currency', 'zionpe-payments' ); ?></label></th>
+                            <td>
+                                <select id="zionpe_sb_currency">
+                                    <?php foreach ( array( 'GBP', 'USD', 'EUR', 'CAD', 'AUD' ) as $cur ) : ?>
+                                        <option value="<?php echo esc_attr( $cur ); ?>" <?php selected( $store_currency, $cur ); ?>><?php echo esc_html( $cur ); ?></option>
+                                    <?php endforeach; ?>
+                                    <?php if ( ! in_array( $store_currency, array( 'GBP', 'USD', 'EUR', 'CAD', 'AUD' ), true ) ) : ?>
+                                        <option value="<?php echo esc_attr( $store_currency ); ?>" selected><?php echo esc_html( $store_currency ); ?></option>
+                                    <?php endif; ?>
+                                </select>
+                                <p class="description"><?php esc_html_e( 'Defaults to your store currency.', 'zionpe-payments' ); ?></p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><label for="zionpe_sb_title"><?php esc_html_e( 'Title (optional)', 'zionpe-payments' ); ?></label></th>
+                            <td><input type="text" id="zionpe_sb_title" value="" class="regular-text" placeholder="<?php esc_attr_e( 'Support our work', 'zionpe-payments' ); ?>"></td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><label for="zionpe_sb_button"><?php esc_html_e( 'Button text (optional)', 'zionpe-payments' ); ?></label></th>
+                            <td>
+                                <input type="text" id="zionpe_sb_button" value="" class="regular-text" style="max-width:220px;" placeholder="<?php esc_attr_e( 'Donate', 'zionpe-payments' ); ?>">
+                                <p class="description"><?php esc_html_e( 'The amount is appended automatically, e.g. "Donate • £25.00".', 'zionpe-payments' ); ?></p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><label for="zionpe_sb_desc"><?php esc_html_e( 'Description (optional)', 'zionpe-payments' ); ?></label></th>
+                            <td><input type="text" id="zionpe_sb_desc" value="" class="regular-text" placeholder="<?php esc_attr_e( 'Product or service name', 'zionpe-payments' ); ?>"></td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><?php esc_html_e( 'Email field', 'zionpe-payments' ); ?></th>
+                            <td><label><input type="checkbox" id="zionpe_sb_email" checked> <?php esc_html_e( 'Ask for the customer\'s email (recommended — powers their receipt)', 'zionpe-payments' ); ?></label></td>
+                        </tr>
+                    </table>
+
+                    <h4 style="margin-bottom:6px;"><?php esc_html_e( 'Your shortcode:', 'zionpe-payments' ); ?></h4>
+                    <div class="zionpe-code-box" style="display:flex;align-items:center;gap:12px;">
+                        <code id="zionpe_sb_output" style="flex:1;word-break:break-all;">[zionpe_payment amount="100" currency="<?php echo esc_html( $store_currency ); ?>"]</code>
+                        <button type="button" class="button button-primary" id="zionpe_sb_copy"><?php esc_html_e( 'Copy', 'zionpe-payments' ); ?></button>
+                    </div>
+
+                    <script>
+                    (function() {
+                        function q(id) { return document.getElementById(id); }
+                        function radios() { return document.querySelectorAll('input[name="zionpe_sb_type"]'); }
+                        function currentType() {
+                            var r = document.querySelector('input[name="zionpe_sb_type"]:checked');
+                            return r ? r.value : 'fixed';
+                        }
+                        function esc(v) { return String(v).replace(/"/g, '&quot;'); }
+                        function build() {
+                            var type = currentType();
+                            var parts = ['zionpe_payment'];
+                            if (type === 'fixed') {
+                                var amount = parseFloat(q('zionpe_sb_amount').value);
+                                if (isFinite(amount) && amount > 0) parts.push('amount="' + amount + '"');
+                            } else {
+                                var amounts = q('zionpe_sb_amounts').value.split(',').map(function(s){ return parseFloat(s.trim()); }).filter(function(n){ return isFinite(n) && n > 0; });
+                                if (amounts.length) parts.push('amounts="' + amounts.join(',') + '"');
+                                parts.push('custom_amount="' + (q('zionpe_sb_custom').checked ? 'yes' : 'no') + '"');
+                                var min = parseFloat(q('zionpe_sb_min').value);
+                                if (q('zionpe_sb_custom').checked && isFinite(min) && min > 0 && min !== 1) parts.push('min_amount="' + min + '"');
+                            }
+                            var cur = q('zionpe_sb_currency').value;
+                            if (cur) parts.push('currency="' + esc(cur) + '"');
+                            if (q('zionpe_sb_title').value.trim()) parts.push('title="' + esc(q('zionpe_sb_title').value.trim()) + '"');
+                            if (q('zionpe_sb_button').value.trim()) parts.push('button_text="' + esc(q('zionpe_sb_button').value.trim()) + '"');
+                            if (q('zionpe_sb_desc').value.trim()) parts.push('description="' + esc(q('zionpe_sb_desc').value.trim()) + '"');
+                            if (!q('zionpe_sb_email').checked) parts.push('collect_email="no"');
+                            q('zionpe_sb_output').textContent = '[' + parts.join(' ') + ']';
+                        }
+                        function toggleRows() {
+                            var flex = currentType() === 'flex';
+                            document.querySelectorAll('.zionpe-sb-fixed-row').forEach(function(el){ el.style.display = flex ? 'none' : ''; });
+                            document.querySelectorAll('.zionpe-sb-flex-row').forEach(function(el){ el.style.display = flex ? '' : 'none'; });
+                            build();
+                        }
+                        radios().forEach(function(r){ r.addEventListener('change', toggleRows); });
+                        ['zionpe_sb_amount','zionpe_sb_amounts','zionpe_sb_custom','zionpe_sb_min','zionpe_sb_currency','zionpe_sb_title','zionpe_sb_button','zionpe_sb_desc','zionpe_sb_email'].forEach(function(id){
+                            var el = q(id);
+                            if (el) { el.addEventListener('input', build); el.addEventListener('change', build); }
+                        });
+                        q('zionpe_sb_copy').addEventListener('click', function() {
+                            var text = q('zionpe_sb_output').textContent;
+                            var done = function() {
+                                var btn = q('zionpe_sb_copy');
+                                var old = btn.textContent;
+                                btn.textContent = '<?php echo esc_js( __( 'Copied!', 'zionpe-payments' ) ); ?>';
+                                setTimeout(function(){ btn.textContent = old; }, 1500);
+                            };
+                            if (navigator.clipboard && navigator.clipboard.writeText) {
+                                navigator.clipboard.writeText(text).then(done);
+                            } else {
+                                var ta = document.createElement('textarea');
+                                ta.value = text; document.body.appendChild(ta); ta.select();
+                                document.execCommand('copy'); document.body.removeChild(ta); done();
+                            }
+                        });
+                        build();
+                    })();
+                    </script>
+                </div>
+
                 <!-- Shortcode Usage -->
                 <div class="zionpe-card">
                     <h2>
@@ -1396,11 +1630,29 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             $api_key = get_option( self::OPTION_API_KEY, '' );
             $return_url = get_option( self::OPTION_RETURN_URL, '' );
 
+            // Respect the merchant's WooCommerce payment-method toggles on
+            // shortcode forms too — turning Link/Klarna off keeps the form
+            // short and consistent with checkout.
+            $gw = get_option( 'woocommerce_zionpe_settings', array() );
+            $pm_types = array();
+            if ( ! isset( $gw['pm_card'] ) || 'yes' === $gw['pm_card'] ) {
+                $pm_types[] = 'card';
+            }
+            if ( ! isset( $gw['pm_bank'] ) || 'yes' === $gw['pm_bank'] ) {
+                $pm_types[] = 'pay_by_bank';
+            }
+            if ( ! isset( $gw['pm_link'] ) || 'yes' === $gw['pm_link'] ) {
+                $pm_types[] = 'link';
+            }
+            if ( isset( $gw['pm_klarna'] ) && 'yes' === $gw['pm_klarna'] ) {
+                $pm_types[] = 'klarna';
+            }
+
             ob_start();
             ?>
-            <div class="zionpe-payment-wrapper" style="max-width: 400px; margin: 20px 0;">
+            <div class="zionpe-payment-wrapper" style="max-width: 560px; margin: 24px auto;">
                 <?php if ( ! empty( $atts['title'] ) ) : ?>
-                    <h3 class="zionpe-payment-title" style="margin: 0 0 12px 0; font-size: 18px;"><?php echo esc_html( sanitize_text_field( $atts['title'] ) ); ?></h3>
+                    <h3 class="zionpe-payment-title" style="margin: 0 0 12px 0; font-size: 19px;"><?php echo esc_html( sanitize_text_field( $atts['title'] ) ); ?></h3>
                 <?php endif; ?>
                 <div id="<?php echo esc_attr( $container_id ); ?>" class="zionpe-payment-form"
                     data-zionpe-mode="checkout"
@@ -1410,12 +1662,13 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     data-zionpe-min-amount="<?php echo esc_attr( floatval( $atts['min_amount'] ) ); ?>"
                     data-zionpe-button-text="<?php echo esc_attr( sanitize_text_field( $atts['button_text'] ) ); ?>"
                     data-zionpe-collect-email="<?php echo esc_attr( 'no' === $atts['collect_email'] ? 'no' : 'yes' ); ?>"
+                    data-zionpe-pm-types="<?php echo esc_attr( implode( ',', $pm_types ) ); ?>"
                     data-zionpe-currency="<?php echo esc_attr( strtoupper( sanitize_text_field( $atts['currency'] ) ) ); ?>"
                     data-zionpe-description="<?php echo esc_attr( sanitize_text_field( $atts['description'] ) ); ?>"
                     data-zionpe-api-base="<?php echo esc_attr( $api_base_url ); ?>"
                     data-zionpe-api-key="<?php echo esc_attr( $api_key ); ?>"
                     data-zionpe-return-url="<?php echo esc_attr( $return_url ); ?>"
-                    style="padding: 15px; border: 1px solid #ddd; border-radius: 8px; background: #fafafa;">
+                    style="padding: 20px; border: 1px solid #e5e7eb; border-radius: 12px; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.06);">
                 </div>
                 <div class="zionpe-payment-messages" id="<?php echo esc_attr( $container_id ); ?>-messages" style="margin-top: 10px;"></div>
             </div>
