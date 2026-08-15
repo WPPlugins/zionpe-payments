@@ -471,14 +471,57 @@
       return 0;
     },
 
+    /**
+     * Read the shopper off the classic checkout form.
+     *
+     * Without this the PaymentIntent was created with nothing but an amount and
+     * the charge was confirmed with no billing_details at all, so the merchant's
+     * ZionPe dashboard showed "No billing details were captured for this
+     * payment" on every classic-checkout order — and AVS had nothing to match
+     * against. The Blocks checkout has always sent these; classic never did.
+     */
+    collectBillingDetails: function() {
+      var val = function(id) {
+        var $el = $('#' + id);
+        return $el.length ? $.trim($el.val() || '') : '';
+      };
+      var name = $.trim(val('billing_first_name') + ' ' + val('billing_last_name'));
+      return {
+        name: name,
+        email: val('billing_email'),
+        phone: val('billing_phone'),
+        address: {
+          line1: val('billing_address_1'),
+          line2: val('billing_address_2'),
+          city: val('billing_city'),
+          state: val('billing_state'),
+          postal_code: val('billing_postcode'),
+          country: val('billing_country'),
+        },
+      };
+    },
+
     createPaymentIntent: function(amount) {
       var apiUrl = (zionpe_wc_params.api_base_url || 'https://zionpe.com/api').replace(/\/+$/, '');
+      var billing = this.collectBillingDetails();
       var payload = {
         siteKey: zionpe_wc_params.site_key,
         amount: amount,
         currency: zionpe_wc_params.currency || 'GBP',
         description: 'WooCommerce Order',
         source: 'woocommerce',
+        // Identify the shopper and the store on the intent itself, so the
+        // payment is attributable even if the browser never reaches confirm.
+        siteUrl: window.location.origin,
+        customerEmail: billing.email,
+        customerName: billing.name,
+        metadata: {
+          customer_name: billing.name,
+          customer_phone: billing.phone,
+          billing_city: billing.address.city,
+          billing_postcode: billing.address.postal_code,
+          billing_country: billing.address.country,
+        },
       };
       if (Array.isArray(zionpe_wc_params.enabled_payment_method_types) && zionpe_wc_params.enabled_payment_method_types.length > 0) {
         payload.paymentMethodTypes = zionpe_wc_params.enabled_payment_method_types;
@@ -531,6 +574,12 @@
         elements: this.elements,
         confirmParams: {
           return_url: window.location.href,
+          // The shopper as WooCommerce knows them — this is what lands on
+          // charge.billing_details, feeds AVS/postal checks, and fills the
+          // Billing details panel in the merchant's ZionPe dashboard.
+          payment_method_data: {
+            billing_details: self.collectBillingDetails(),
+          },
         },
         redirect: 'if_required',
       }).then(function(result) {

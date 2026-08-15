@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.17.0
+Stable tag: 1.18.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,11 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.18.0 =
+* FIXED: Classic (shortcode) WooCommerce checkout now sends the customer's billing name, email, phone and address with the payment. Orders paid this way used to show "No billing details were captured" in your ZionPe dashboard, and card postcode/address checks had nothing to match against.
+* IMPROVED: The customer's email, name and billing city/postcode/country are stamped on the payment itself at creation, so a payment is always attributable to a buyer — even on Pay by Bank and other redirect methods where the bank tells us nothing about the payer.
+* IMPROVED: Pay by Bank orders now carry the buyer's details from the order, server-side.
 
 = 1.17.0 =
 * NEW: Shortcode Builder in WordPress → ZionPe — build your payment/donation form visually and copy the ready-made shortcode.

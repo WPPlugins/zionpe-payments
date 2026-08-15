@@ -359,12 +359,24 @@
 
                     console.log('[ZionPe Blocks] Creating new payment for', cartTotal, currency);
 
+                    const blocksAddr = billing.billingAddress || {};
+                    const blocksName = `${blocksAddr.first_name || ''} ${blocksAddr.last_name || ''}`.trim();
                     const intentPayload = {
                         siteKey: siteKey,
                         amount: cartTotal,
                         currency: currency.toLowerCase(),
-                        customerEmail: billing.billingAddress?.email || '',
+                        customerEmail: blocksAddr.email || '',
+                        customerName: blocksName,
                         siteUrl: window.location.origin,
+                        // Same shopper facts the confirm call sends, stamped on
+                        // the intent so they survive an abandoned confirm.
+                        metadata: {
+                            customer_name: blocksName,
+                            customer_phone: blocksAddr.phone || '',
+                            billing_city: blocksAddr.city || '',
+                            billing_postcode: blocksAddr.postcode || '',
+                            billing_country: blocksAddr.country || '',
+                        },
                     };
                     if (Array.isArray(settings.enabled_payment_method_types) && settings.enabled_payment_method_types.length > 0) {
                         intentPayload.paymentMethodTypes = settings.enabled_payment_method_types;

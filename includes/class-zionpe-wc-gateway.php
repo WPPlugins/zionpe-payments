@@ -614,6 +614,13 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         $customer_email = $order->get_billing_email();
 
         $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/create-intent';
+
+        // Redirect rails (Pay by Bank and friends) hand the shopper to their
+        // bank, and the bank returns little or nothing about them. Stamp who
+        // the order belongs to onto the intent here, server-side, so the
+        // merchant's ZionPe dashboard can always show the buyer — the browser
+        // is never the only place this exists.
+        $customer_name = trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() );
         $body = wp_json_encode( array(
             'siteKey'             => $this->site_key,
             'amount'              => $amount,
@@ -621,9 +628,17 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             'description'         => 'WooCommerce Order #' . $order->get_id(),
             'siteUrl'             => $site_url,
             'customerEmail'       => $customer_email,
+            'customerName'        => $customer_name,
             'orderId'             => $order->get_id(),
             'orderKey'            => $order->get_order_key(),
             'paymentMethodTypes'   => $this->get_enabled_payment_method_types(),
+            'metadata'            => array(
+                'customer_name'    => $customer_name,
+                'customer_phone'   => (string) $order->get_billing_phone(),
+                'billing_city'     => (string) $order->get_billing_city(),
+                'billing_postcode' => (string) $order->get_billing_postcode(),
+                'billing_country'  => (string) $order->get_billing_country(),
+            ),
         ) );
 
         $response = wp_remote_post( $url, array(
