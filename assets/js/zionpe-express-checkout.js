@@ -60,23 +60,30 @@
         return true;
       }
 
+      // Anchor OUTSIDE the two-column layout. Dropping the button into the
+      // checkout's field column pushed it next to "Contact information" and
+      // broke the page — it belongs above the whole form, in its own band.
       var anchors = [
-        '.wc-block-cart__submit',              // Cart block: Proceed to Checkout
-        '.wp-block-woocommerce-checkout-fields-block', // Checkout block: form column
-        '.wc-block-checkout__form',
-        '.wp-block-woocommerce-checkout',
-        'form.woocommerce-checkout',
+        '.wp-block-woocommerce-checkout',   // Checkout block (whole thing)
+        '.wc-block-checkout',
+        'form.woocommerce-checkout',        // classic checkout
+        '.wc-block-cart',                   // Cart block (whole thing)
+        '.wc-block-cart__submit',
+        'form.woocommerce-cart-form',
       ];
+
+      var markup =
+        '<div class="zionpe-express-wrap">' +
+          '<p class="zionpe-express-label">' + (P.i18n && P.i18n.express ? P.i18n.express : 'Express checkout') + '</p>' +
+          '<div id="zionpe-express-checkout"></div>' +
+          '<div id="zionpe-express-error" role="alert"></div>' +
+          '<div class="zionpe-express-or"><span>' + (P.i18n && P.i18n.or ? P.i18n.or : 'OR') + '</span></div>' +
+        '</div>';
 
       for (var i = 0; i < anchors.length; i++) {
         var $anchor = $(anchors[i]).first();
         if ($anchor.length) {
-          $anchor.before(
-            '<div class="zionpe-express-wrap" style="margin:0 0 18px;">' +
-              '<div id="zionpe-express-checkout"></div>' +
-              '<div id="zionpe-express-error" role="alert" style="color:#dc3545;font-size:14px;margin-top:8px;"></div>' +
-            '</div>'
-          );
+          $anchor.before(markup);
           return true;
         }
       }
@@ -172,7 +179,7 @@
       this.element.on('ready', function (event) {
         var available = event && event.availablePaymentMethods;
         if (!available || (!available.applePay && !available.googlePay)) {
-          $('.zionpe-express-wrap').hide();
+          $('.zionpe-express-wrap').remove();
         }
       });
 

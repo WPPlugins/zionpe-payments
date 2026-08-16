@@ -111,6 +111,8 @@ class Zionpe_Express_Checkout {
         }
         $gateway = $this->gateway();
 
+        wp_register_style( 'zionpe-express-style', false, array(), ZIONPE_PAYMENTS_VERSION );
+        wp_enqueue_style( 'zionpe-express-style' );
         wp_enqueue_script( 'zionpe-stripe-js', 'https://js.stripe.com/v3/', array(), '3.0', true );
         wp_enqueue_script(
             'zionpe-express-checkout',
@@ -118,6 +120,16 @@ class Zionpe_Express_Checkout {
             array( 'jquery', 'zionpe-stripe-js' ),
             ZIONPE_PAYMENTS_VERSION,
             true
+        );
+
+        wp_add_inline_style(
+            'zionpe-express-style',
+            '.zionpe-express-wrap{max-width:560px;margin:0 auto 22px}'
+            . '.zionpe-express-label{margin:0 0 8px;font-size:13px;font-weight:600;text-align:center;opacity:.75}'
+            . '#zionpe-express-checkout{min-height:48px}'
+            . '#zionpe-express-error{color:#dc3545;font-size:14px;margin-top:8px;text-align:center}'
+            . '.zionpe-express-or{display:flex;align-items:center;gap:12px;margin:18px 0 0;opacity:.6;font-size:12px}'
+            . '.zionpe-express-or:before,.zionpe-express-or:after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}'
         );
 
         wp_localize_script(
@@ -139,6 +151,10 @@ class Zionpe_Express_Checkout {
                     'height' => 48,
                 ),
                 'is_checkout'  => is_checkout() ? 'yes' : 'no',
+                'i18n'         => array(
+                    'express' => __( 'Express checkout', 'zionpe-payments' ),
+                    'or'      => __( 'OR', 'zionpe-payments' ),
+                ),
             )
         );
     }

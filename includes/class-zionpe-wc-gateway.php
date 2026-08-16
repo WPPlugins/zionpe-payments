@@ -502,7 +502,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         }
         $html = '';
         if ( $this->icon ) {
-            $html .= '<img src="' . esc_attr( $this->icon ) . '" alt="' . esc_attr( $this->method_title ) . '" style="max-height:24px;width:auto;vertical-align:middle;" />';
+            $html .= '<img src="' . esc_attr( $this->icon ) . '" alt="' . esc_attr( $this->method_title ) . '" style="max-height:26px;width:auto;vertical-align:middle;border-radius:6px;" />';
         }
         foreach ( $this->get_own_checkout_method_ids() as $id ) {
             $url = Zionpe_Payment_Methods::icon_url( $id );
@@ -652,7 +652,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                                 return;
                             }
                             if (info.available) {
-                                $(this).attr('class', 'zionpe-pill ok zionpe-avail').text('<?php echo esc_js( __( 'Active on your Stripe account', 'zionpe-payments' ) ); ?>');
+                                $(this).attr('class', 'zionpe-pill ok zionpe-avail').text('<?php echo esc_js( __( 'Active on your ZionPe account', 'zionpe-payments' ) ); ?>');
                                 $reason.text('');
                             } else {
                                 $(this).attr('class', 'zionpe-pill bad zionpe-avail').text('<?php echo esc_js( __( 'Not available', 'zionpe-payments' ) ); ?>');
@@ -687,8 +687,8 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         ob_start();
         ?>
         <tr valign="top">
-            <th scope="row" class="titledesc"><?php echo esc_html( isset( $data['title'] ) ? $data['title'] : '' ); ?></th>
-            <td class="forminp">
+            <td colspan="2" style="padding-left:0;">
+                <h3 style="margin:22px 0 10px;font-size:14px;"><?php echo esc_html( isset( $data['title'] ) ? $data['title'] : '' ); ?></h3>
                 <style>
                     .zionpe-wallet-panel{max-width:760px;border:1px solid #dcdcde;border-radius:8px;background:#fff;padding:16px}
                     .zionpe-wallet-row{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid #f0f0f1;font-size:13px}
@@ -1086,6 +1086,21 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                          ( wp_script_is( 'wc-stripe-js', 'registered' ) ? 'wc-stripe-js' : 'jquery' ) );
             $this->log( 'Stripe.js already loaded by another plugin, using: ' . $stripe_dep );
         }
+
+        // The theme draws a box around the selected payment option, which then
+        // wrapped a second box around every method inside it. One frame is
+        // enough — the methods are the blocks.
+        wp_register_style( 'zionpe-checkout-style', false, array(), ZIONPE_PAYMENTS_VERSION );
+        wp_enqueue_style( 'zionpe-checkout-style' );
+        wp_add_inline_style(
+            'zionpe-checkout-style',
+            'li.payment_method_zionpe .payment_box{background:transparent!important;border:0!important;box-shadow:none!important;padding-left:0;padding-right:0}'
+            . 'li.payment_method_zionpe .payment_box:before{display:none!important}'
+            . '.wc-block-components-radio-control-accordion-option:has(#radio-control-wc-payment-method-options-zionpe){border:0!important;box-shadow:none!important}'
+            . '.wc-block-components-radio-control-accordion-content:has(#zionpe-payment-element-zionpe){padding-left:0;padding-right:0}'
+            . '#zionpe-card-element{border:0!important;padding:0!important;background:transparent!important}'
+            . '.payment_method_zionpe img{border-radius:6px}'
+        );
 
         // Our custom script - depends on jQuery and Stripe (if available)
         $deps = array( 'jquery' );

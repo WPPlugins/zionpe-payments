@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.19.3
+ * Version: 1.19.4
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.19.3' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.19.4' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1249,9 +1249,9 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                             <span class="zionpe-version"><?php echo esc_html( ZIONPE_PAYMENTS_VERSION ); ?></span>
                         </div>
                         <div class="zionpe-status-item">
-                            <button type="button" id="zionpe-check-updates-btn" class="button button-secondary">
-                                <span class="dashicons dashicons-update" style="vertical-align: middle;"></span>
-                                <?php esc_html_e( 'Check for Updates', 'zionpe-payments' ); ?>
+                            <button type="button" id="zionpe-check-updates-btn" class="button button-secondary" style="display:inline-flex;align-items:center;gap:6px;line-height:1;">
+                                <span class="dashicons dashicons-update" style="width:18px;height:18px;font-size:18px;line-height:1;margin:0;"></span>
+                                <span><?php esc_html_e( 'Check for Updates', 'zionpe-payments' ); ?></span>
                             </button>
                         </div>
                     </div>
@@ -1286,6 +1286,30 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     <?php endif; ?>
                 </div>
 
+                <?php
+                // The page had grown into one very long scroll. Three tabs:
+                // the connection settings, the payment methods that used to be
+                // buried in WooCommerce, and the shortcode builder.
+                $zionpe_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+                $zionpe_tabs = array(
+                    'settings' => __( 'Settings', 'zionpe-payments' ),
+                    'methods'  => __( 'Payment methods', 'zionpe-payments' ),
+                    'shortcode'=> __( 'Shortcode builder', 'zionpe-payments' ),
+                );
+                if ( ! isset( $zionpe_tabs[ $zionpe_tab ] ) ) {
+                    $zionpe_tab = 'settings';
+                }
+                ?>
+                <h2 class="nav-tab-wrapper" style="margin:18px 0 20px;">
+                    <?php foreach ( $zionpe_tabs as $tab_key => $tab_label ) : ?>
+                        <a href="<?php echo esc_url( admin_url( 'admin.php?page=zionpe-payments&tab=' . $tab_key ) ); ?>"
+                           class="nav-tab <?php echo $zionpe_tab === $tab_key ? 'nav-tab-active' : ''; ?>">
+                            <?php echo esc_html( $tab_label ); ?>
+                        </a>
+                    <?php endforeach; ?>
+                </h2>
+
+                <div class="zionpe-tab-panel" <?php echo 'settings' === $zionpe_tab ? '' : 'style="display:none;"'; ?>>
                 <form method="post" action="options.php" id="zionpe-settings-form">
                     <?php settings_fields( self::OPTION_GROUP ); ?>
 
@@ -1388,6 +1412,13 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     <?php submit_button( __( 'Save Settings', 'zionpe-payments' ), 'primary large', 'submit', true ); ?>
                 </form>
 
+                </div><!-- /settings tab -->
+
+                <div class="zionpe-tab-panel" <?php echo 'methods' === $zionpe_tab ? '' : 'style="display:none;"'; ?>>
+                    <?php $this->render_payment_methods_tab(); ?>
+                </div><!-- /methods tab -->
+
+                <div class="zionpe-tab-panel" <?php echo 'shortcode' === $zionpe_tab ? '' : 'style="display:none;"'; ?>>
                 <!-- Shortcode Builder -->
                 <div class="zionpe-card">
                     <h2>
@@ -1556,6 +1587,8 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     <p class="description"><?php esc_html_e( 'The Success Message and Redirect URL configured above are applied to every shortcode form.', 'zionpe-payments' ); ?></p>
                 </div>
 
+                </div><!-- /shortcode tab -->
+
                 <!-- Help & Support -->
                 <div class="zionpe-card">
                     <h2>
@@ -1570,6 +1603,64 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 </div>
             </div>
             <?php
+        }
+
+        /**
+         * "Payment methods" tab — the switch-and-drag list plus the Apple Pay
+         * readiness panel, rendered here instead of making the merchant hunt
+         * through WooCommerce → Settings → Payments → ZionPe → scroll.
+         *
+         * It is the SAME field the gateway renders, saving to the same option,
+         * so there is still exactly one place the configuration lives.
+         */
+        private function render_payment_methods_tab() {
+            if ( ! class_exists( 'WooCommerce' ) || ! function_exists( 'WC' ) ) {
+                echo '<div class="zionpe-card"><p>' . esc_html__( 'WooCommerce is not active, so there are no checkout payment methods to configure.', 'zionpe-payments' ) . '</p></div>';
+                return;
+            }
+
+            $gateways = WC()->payment_gateways ? WC()->payment_gateways->payment_gateways() : array();
+            $gateway  = isset( $gateways['zionpe'] ) ? $gateways['zionpe'] : null;
+
+            if ( ! $gateway || ! method_exists( $gateway, 'generate_zionpe_methods_html' ) ) {
+                echo '<div class="zionpe-card"><p>' . esc_html__( 'The ZionPe payment gateway is not available yet. Connect your Site Key first.', 'zionpe-payments' ) . '</p></div>';
+                return;
+            }
+
+            // Save
+            if ( isset( $_POST['zionpe_methods_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['zionpe_methods_nonce'] ) ), 'zionpe_save_methods' ) && current_user_can( 'manage_woocommerce' ) ) {
+                $posted   = isset( $_POST['woocommerce_zionpe_payment_methods'] ) ? wp_unslash( $_POST['woocommerce_zionpe_payment_methods'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalized below
+                $settings = get_option( 'woocommerce_zionpe_settings', array() );
+                if ( ! is_array( $settings ) ) {
+                    $settings = array();
+                }
+                $settings['payment_methods'] = wp_json_encode( Zionpe_Payment_Methods::normalize( $posted ) );
+                update_option( 'woocommerce_zionpe_settings', $settings );
+                echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Payment methods saved.', 'zionpe-payments' ) . '</p></div>';
+
+                // Re-read so the list below shows what was just saved.
+                $gateway->init_settings();
+            }
+
+            echo '<div class="zionpe-card">';
+            echo '<h2><span class="dashicons dashicons-money-alt"></span> ' . esc_html__( 'Payment methods', 'zionpe-payments' ) . '</h2>';
+            echo '<p class="description">' . esc_html__( 'Switch on the methods you want to offer and drag them into the order your shoppers should see at checkout. The top one appears first.', 'zionpe-payments' ) . '</p>';
+            echo '<form method="post">';
+            wp_nonce_field( 'zionpe_save_methods', 'zionpe_methods_nonce' );
+            echo '<table class="form-table">';
+            echo $gateway->generate_zionpe_methods_html( 'payment_methods', array() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built with escaping inside
+            if ( method_exists( $gateway, 'generate_zionpe_wallet_status_html' ) ) {
+                echo $gateway->generate_zionpe_wallet_status_html( 'wallet_status', array( 'title' => __( 'Apple Pay status', 'zionpe-payments' ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+            }
+            echo '</table>';
+            submit_button( __( 'Save payment methods', 'zionpe-payments' ) );
+            echo '</form>';
+            echo '<p class="description">' . sprintf(
+                /* translators: %s: link to the WooCommerce gateway settings */
+                esc_html__( 'Title, description, Express Checkout and debug logging live in %s.', 'zionpe-payments' ),
+                '<a href="' . esc_url( admin_url( 'admin.php?page=wc-settings&tab=checkout&section=zionpe' ) ) . '">' . esc_html__( 'the WooCommerce gateway settings', 'zionpe-payments' ) . '</a>'
+            ) . '</p>';
+            echo '</div>';
         }
 
         /**
