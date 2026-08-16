@@ -49,10 +49,57 @@
     snapshot: null,
     chosenRate: null,
 
+    /**
+     * Block-based Cart and Checkout render no PHP action we can hook, so the
+     * container never exists on those pages — which is why the buttons simply
+     * did not appear on a block store. Create it and place it above the block's
+     * own call to action.
+     */
+    ensureContainer: function () {
+      if ($('#zionpe-express-checkout').length) {
+        return true;
+      }
+
+      var anchors = [
+        '.wc-block-cart__submit',              // Cart block: Proceed to Checkout
+        '.wp-block-woocommerce-checkout-fields-block', // Checkout block: form column
+        '.wc-block-checkout__form',
+        '.wp-block-woocommerce-checkout',
+        'form.woocommerce-checkout',
+      ];
+
+      for (var i = 0; i < anchors.length; i++) {
+        var $anchor = $(anchors[i]).first();
+        if ($anchor.length) {
+          $anchor.before(
+            '<div class="zionpe-express-wrap" style="margin:0 0 18px;">' +
+              '<div id="zionpe-express-checkout"></div>' +
+              '<div id="zionpe-express-error" role="alert" style="color:#dc3545;font-size:14px;margin-top:8px;"></div>' +
+            '</div>'
+          );
+          return true;
+        }
+      }
+      return false;
+    },
+
     start: function () {
       var self = this;
-      var $mount = $('#zionpe-express-checkout');
-      if (!$mount.length || typeof Stripe === 'undefined') {
+      if (typeof Stripe === 'undefined') {
+        return;
+      }
+      if (!this.ensureContainer()) {
+        // Block markup can mount after us — watch briefly, then give up quietly.
+        var tries = 0;
+        var poll = setInterval(function () {
+          tries++;
+          if (self.ensureContainer()) {
+            clearInterval(poll);
+            self.start();
+          } else if (tries > 20) {
+            clearInterval(poll);
+          }
+        }, 500);
         return;
       }
 
@@ -113,7 +160,10 @@
           googlePay: P.wallets.googlePay === 'never' ? 'never' : 'auto',
           link: 'never',
         },
-        buttonTheme: { applePay: P.button.theme === 'white' ? 'white' : 'black' },
+        buttonTheme: {
+          applePay: P.button.theme === 'white' ? 'white' : 'black',
+          googlePay: P.button.theme === 'white' ? 'white' : 'black',
+        },
         buttonHeight: P.button.height || 48,
       });
 
@@ -201,6 +251,27 @@
      * the amount — then charge exactly that.
      */
     confirm: function (event) {
+      var self = this;
+
+      // Deferred-intent flow: Stripe requires elements.submit() before
+      // confirmPayment, and it must run inside the confirm handler. Without it
+      // every express payment fails at the last step.
+      this.elements
+        .submit()
+        .then(function (result) {
+          if (result && result.error) {
+            showError(result.error.message);
+            event.paymentFailed({ reason: 'fail' });
+            return;
+          }
+          self.confirmAfterSubmit(event);
+        })
+        .catch(function () {
+          event.paymentFailed({ reason: 'fail' });
+        });
+    },
+
+    confirmAfterSubmit: function (event) {
       var self = this;
       var billing = (event.billingDetails || {});
       var shipping = (event.shippingAddress || {});

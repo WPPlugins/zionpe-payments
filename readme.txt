@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.1
+Stable tag: 1.19.2
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.2 =
+* FIXED: The Payment methods list and the Apple Pay status panel showed as empty boxes in ZionPe settings, and the plugin could deactivate itself. A bad edit in 1.19.1 removed the code behind them — restored.
+* FIXED: Google Pay appeared nested under a heading that said "Credit/Debit Card". The heading now describes the group ("ZionPe Payments") whenever more than one method is on, and names the method when only one is on.
+* FIXED: Express Apple Pay / Google Pay buttons never appeared on stores using the new Cart and Checkout blocks. They now render there too.
+* FIXED: Express payments failed at the final step on some stores (a required Stripe step was missing).
 
 = 1.19.1 =
 * FIXED: ZionPe is one row again in WooCommerce → Settings → Payments. Splitting each method into its own row filled that screen with ZionPe entries — every method is now managed in one place, inside ZionPe Payments → Manage.
