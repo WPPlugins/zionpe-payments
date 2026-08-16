@@ -45,7 +45,7 @@ class Zionpe_Express_Checkout {
         add_action( 'wp_enqueue_scripts', array( $this, 'enqueue' ) );
 
         // Buttons: product page (buy this one thing now), cart, and checkout.
-        add_action( 'woocommerce_after_add_to_cart_button', array( $this, 'render_container' ), 5 );
+           add_action( 'woocommerce_after_add_to_cart_form', array( $this, 'render_container' ), 5 );
         add_action( 'woocommerce_proceed_to_checkout', array( $this, 'render_container' ), 5 );
         add_action( 'woocommerce_before_checkout_form', array( $this, 'render_container' ), 5 );
 
@@ -56,6 +56,8 @@ class Zionpe_Express_Checkout {
         add_action( 'wc_ajax_nopriv_zionpe_express_shipping', array( $this, 'ajax_shipping' ) );
         add_action( 'wc_ajax_zionpe_express_create_order', array( $this, 'ajax_create_order' ) );
         add_action( 'wc_ajax_nopriv_zionpe_express_create_order', array( $this, 'ajax_create_order' ) );
+        add_action( 'wc_ajax_zionpe_express_complete', array( $this, 'ajax_complete' ) );
+        add_action( 'wc_ajax_nopriv_zionpe_express_complete', array( $this, 'ajax_complete' ) );
     }
 
     /**
@@ -76,15 +78,53 @@ class Zionpe_Express_Checkout {
      *
      * @return bool
      */
-    public function is_enabled() {
+    public function is_enabled( $context = '' ) {
         $gateway = $this->gateway();
         if ( ! $gateway || ! $gateway->is_available() ) {
             return false;
         }
-        if ( 'yes' !== $gateway->get_option( 'express_checkout', 'no' ) ) {
+        if ( ! $gateway->is_wallet_enabled( 'apple_pay' ) && ! $gateway->is_wallet_enabled( 'google_pay' ) ) {
             return false;
         }
-        return $gateway->is_wallet_enabled( 'apple_pay' ) || $gateway->is_wallet_enabled( 'google_pay' );
+
+        // The single "Express buttons" switch became one per surface. A store
+        // that had it on keeps cart + checkout; the product page is new, so it
+        // starts off and the merchant opts in.
+        $legacy = 'yes' === $gateway->get_option( 'express_checkout', 'no' );
+        $per_page = array(
+            'product'  => 'yes' === $gateway->get_option( 'express_on_product', 'no' ),
+            'cart'     => 'yes' === $gateway->get_option( 'express_on_cart', $legacy ? 'yes' : 'no' ),
+            'checkout' => 'yes' === $gateway->get_option( 'express_on_checkout', $legacy ? 'yes' : 'no' ),
+        );
+
+        if ( '' === $context ) {
+            $context = $this->current_context();
+        }
+        if ( ! $context || ! isset( $per_page[ $context ] ) ) {
+            return false;
+        }
+        return $per_page[ $context ];
+    }
+
+    /**
+     * Which surface are we on?
+     *
+     * @return string product|cart|checkout|''
+     */
+    private function current_context() {
+        if ( ! function_exists( 'is_cart' ) || is_order_received_page() ) {
+            return '';
+        }
+        if ( is_cart() ) {
+            return 'cart';
+        }
+        if ( is_checkout() ) {
+            return 'checkout';
+        }
+        if ( is_product() ) {
+            return 'product';
+        }
+        return '';
     }
 
     /**
@@ -93,13 +133,7 @@ class Zionpe_Express_Checkout {
      * @return bool
      */
     private function on_supported_page() {
-        if ( ! function_exists( 'is_cart' ) ) {
-            return false;
-        }
-        if ( is_order_received_page() ) {
-            return false;
-        }
-        return is_cart() || is_checkout() || is_product();
+        return '' !== $this->current_context();
     }
 
     /**
@@ -117,8 +151,9 @@ class Zionpe_Express_Checkout {
      * @return mixed
      */
     private function with_product_cart( $product_id, $variation_id, $quantity, $callback ) {
-        $original = WC()->cart->get_cart_contents();
-        $original_totals = WC()->session ? WC()->session->get( 'cart_totals' ) : null;
+        $original         = WC()->cart->get_cart_contents();
+        $original_coupons = WC()->cart->get_applied_coupons();
+        $original_totals  = WC()->session ? WC()->session->get( 'cart_totals' ) : null;
 
         try {
             WC()->cart->empty_cart( false );
@@ -136,8 +171,11 @@ class Zionpe_Express_Checkout {
             return call_user_func( $callback );
         } finally {
             // Always restore, including on an exception — a shopper losing
-            // their cart because a wallet sheet failed is unacceptable.
+            // their cart (or their coupons) because a wallet sheet failed is
+            // unacceptable. empty_cart() drops coupons as well as items, so
+            // both go back.
             WC()->cart->set_cart_contents( $original );
+            WC()->cart->set_applied_coupons( $original_coupons );
             if ( null !== $original_totals && WC()->session ) {
                 WC()->session->set( 'cart_totals', $original_totals );
             }
@@ -209,6 +247,14 @@ class Zionpe_Express_Checkout {
             . '#zionpe-express-error{color:#dc3545;font-size:14px;margin-top:8px;text-align:center}'
             . '.zionpe-express-or{display:flex;align-items:center;gap:12px;margin:18px 0 0;opacity:.6;font-size:12px}'
             . '.zionpe-express-or:before,.zionpe-express-or:after{content:"";flex:1;height:1px;background:currentColor;opacity:.25}'
+            // Width is the merchant's choice, so the button can match their
+            // theme instead of stretching across whatever container it lands in.
+            . '.zionpe-express-w-full{max-width:none}'
+            . '.zionpe-express-w-auto{max-width:320px;margin-left:0;margin-right:auto}'
+            . '.zionpe-express-w-center{max-width:320px;margin-left:auto;margin-right:auto}'
+            // On a product page the button is its own row under Add to cart.
+            . '.zionpe-express-wrap.is-product{clear:both;margin:14px 0 0}'
+            . '.zionpe-express-wrap.is-product.zionpe-express-w-full{max-width:420px}'
         );
 
         wp_localize_script(
@@ -227,7 +273,8 @@ class Zionpe_Express_Checkout {
                 ),
                 'button'       => array(
                     'theme'  => $gateway->get_option( 'express_button_theme', 'black' ),
-                    'height' => 48,
+                    'height' => (int) $gateway->get_option( 'express_button_height', '48' ),
+                    'width'  => $gateway->get_option( 'express_button_width', 'full' ),
                 ),
                 'is_checkout'  => is_checkout() ? 'yes' : 'no',
                 'is_product'   => is_product() ? 'yes' : 'no',
@@ -513,6 +560,41 @@ class Zionpe_Express_Checkout {
             'currency'  => $order->get_currency(),
             'returnUrl' => $order->get_checkout_order_received_url(),
         );
+    }
+
+    /**
+     * The wallet has paid: verify it with ZionPe and mark the order paid, now,
+     * rather than hoping the shopper reaches the order-received page.
+     */
+    public function ajax_complete() {
+        check_ajax_referer( 'zionpe-express', 'nonce' );
+
+        $order_id = isset( $_POST['order_id'] ) ? absint( $_POST['order_id'] ) : 0;
+        $key      = isset( $_POST['order_key'] ) ? sanitize_text_field( wp_unslash( $_POST['order_key'] ) ) : '';
+        $intent   = isset( $_POST['payment_intent'] ) ? sanitize_text_field( wp_unslash( $_POST['payment_intent'] ) ) : '';
+
+        $order = $order_id ? wc_get_order( $order_id ) : null;
+        // The order key proves the caller owns this order — express orders are
+        // created for guests, so there is no session to trust.
+        if ( ! $order || ! $key || ! hash_equals( $order->get_order_key(), $key ) ) {
+            wp_send_json_error( array( 'message' => __( 'Order not found.', 'zionpe-payments' ) ) );
+        }
+
+        $gateway = $this->gateway();
+        if ( ! $gateway || ! method_exists( $gateway, 'complete_express_order' ) ) {
+            wp_send_json_error( array( 'message' => __( 'Gateway unavailable.', 'zionpe-payments' ) ) );
+        }
+
+        $result = $gateway->complete_express_order( $order, $intent );
+        if ( is_wp_error( $result ) ) {
+            wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+        }
+
+        if ( WC()->cart ) {
+            WC()->cart->empty_cart();
+        }
+
+        wp_send_json_success( array( 'redirect' => $order->get_checkout_order_received_url() ) );
     }
 
     /**

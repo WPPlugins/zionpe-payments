@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.5
+Stable tag: 1.19.6
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,13 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.6 =
+* NEW: Separate switches for where the express button appears — product page, cart page, checkout page — so you choose each one.
+* NEW: Button height (small/medium/large) and width (full / fit content / centred) so the button matches your theme.
+* FIXED: On product pages the button sat inside the Add to cart row and looked squashed. It is now its own row underneath.
+* FIXED: An express order is now marked paid the moment the wallet confirms, instead of waiting for the shopper to land on the thank-you page. Closing the tab no longer leaves a paid charge on a pending order.
+* FIXED: Buying one item from a product page no longer disturbs coupons already applied to the shopper's cart — the cart and its coupons are restored exactly as they were.
 
 = 1.19.5 =
 * NEW: Express Apple Pay / Google Pay button on product pages — buy one item without going through the cart. The order is created in WooCommerce and appears in your ZionPe dashboard exactly like any other order, and the shopper's existing cart is left untouched.

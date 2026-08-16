@@ -92,8 +92,9 @@
       ];
 
       var onProduct = P.is_product === 'yes';
+      var widthClass = 'zionpe-express-w-' + ((P.button && P.button.width) || 'full');
       var markup =
-        '<div class="zionpe-express-wrap' + (onProduct ? ' is-product' : '') + '">' +
+        '<div class="zionpe-express-wrap ' + widthClass + (onProduct ? ' is-product' : '') + '">' +
           (onProduct ? '' : '<p class="zionpe-express-label">' + (P.i18n && P.i18n.express ? P.i18n.express : 'Express checkout') + '</p>') +
           '<div id="zionpe-express-checkout"></div>' +
           '<div id="zionpe-express-error" role="alert"></div>' +
@@ -207,7 +208,8 @@
           applePay: P.button.theme === 'white' ? 'white' : 'black',
           googlePay: P.button.theme === 'white' ? 'white' : 'black',
         },
-        buttonHeight: P.button.height || 48,
+        buttonHeight: parseInt(P.button.height, 10) || 48,
+        layout: { maxColumns: 1, maxRows: 2 },
       });
 
       // If no wallet is usable on this device the element reports zero methods —
@@ -411,14 +413,33 @@
                     event.paymentFailed({ reason: 'fail' });
                     return;
                   }
-                  // Paid. The store's normal verification runs on the
-                  // order-received page, exactly as for a redirect payment.
-                  window.location.href =
+
+                  var intentId = result.paymentIntent.id;
+                  var fallbackUrl =
                     order.returnUrl +
                     (order.returnUrl.indexOf('?') === -1 ? '?' : '&') +
                     'payment_intent=' +
-                    encodeURIComponent(result.paymentIntent.id) +
+                    encodeURIComponent(intentId) +
                     '&redirect_status=succeeded';
+
+                  // Mark the order paid server-side FIRST. If the shopper closes
+                  // the tab on the way to the thank-you page, the order is
+                  // already complete rather than sitting pending against a real
+                  // charge. The thank-you page verification stays as a fallback.
+                  post('zionpe_express_complete', {
+                    order_id: order.orderId,
+                    order_key: order.orderKey,
+                    payment_intent: intentId,
+                  })
+                    .done(function (res) {
+                      window.location.href =
+                        (res && res.success && res.data && res.data.redirect)
+                          ? res.data.redirect
+                          : fallbackUrl;
+                    })
+                    .fail(function () {
+                      window.location.href = fallbackUrl;
+                    });
                 });
             })
             .fail(function () {

@@ -340,22 +340,55 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             'express_heading' => array(
                 'title'       => __( 'Express Checkout', 'zionpe-payments' ),
                 'type'        => 'title',
-                'description' => __( 'Apple Pay / Google Pay buttons on the cart and checkout pages. The shopper taps once and their wallet supplies the email and delivery address — the order is priced by WooCommerce, never by the wallet. Test it on your store before switching it on.', 'zionpe-payments' ),
+                'description' => __( 'Apple Pay / Google Pay buttons on your product, cart and checkout pages. The shopper taps once and their wallet supplies the email and delivery address. WooCommerce prices the order — shipping, tax, fees and coupons are all calculated by your store, never by the wallet. Choose where the buttons appear:', 'zionpe-payments' ),
             ),
-            'express_checkout' => array(
-                'title'   => __( 'Express buttons', 'zionpe-payments' ),
+            'express_on_product' => array(
+                'title'   => __( 'Product page', 'zionpe-payments' ),
                 'type'    => 'checkbox',
-                'label'   => __( 'Show Apple Pay / Google Pay buttons on cart and checkout', 'zionpe-payments' ),
+                'label'   => __( 'Show the express button on product pages (buy one item without the cart)', 'zionpe-payments' ),
                 'default' => 'no',
-                'description' => __( 'Requires Apple Pay or Google Pay to be switched on above.', 'zionpe-payments' ),
+            ),
+            'express_on_cart' => array(
+                'title'   => __( 'Cart page', 'zionpe-payments' ),
+                'type'    => 'checkbox',
+                'label'   => __( 'Show the express button on the cart page', 'zionpe-payments' ),
+                'default' => 'no',
+            ),
+            'express_on_checkout' => array(
+                'title'       => __( 'Checkout page', 'zionpe-payments' ),
+                'type'        => 'checkbox',
+                'label'       => __( 'Show the express button on the checkout page', 'zionpe-payments' ),
+                'default'     => 'no',
+                'description' => __( 'All three require Apple Pay or Google Pay to be switched on above.', 'zionpe-payments' ),
             ),
             'express_button_theme' => array(
-                'title'   => __( 'Button style', 'zionpe-payments' ),
+                'title'   => __( 'Button colour', 'zionpe-payments' ),
                 'type'    => 'select',
                 'default' => 'black',
                 'options' => array(
                     'black' => __( 'Black', 'zionpe-payments' ),
                     'white' => __( 'White', 'zionpe-payments' ),
+                ),
+            ),
+            'express_button_height' => array(
+                'title'       => __( 'Button height', 'zionpe-payments' ),
+                'type'        => 'select',
+                'default'     => '48',
+                'options'     => array(
+                    '40' => __( 'Small (40px)', 'zionpe-payments' ),
+                    '48' => __( 'Medium (48px)', 'zionpe-payments' ),
+                    '55' => __( 'Large (55px)', 'zionpe-payments' ),
+                ),
+                'description' => __( 'Match the button to your theme\'s buttons.', 'zionpe-payments' ),
+            ),
+            'express_button_width' => array(
+                'title'   => __( 'Button width', 'zionpe-payments' ),
+                'type'    => 'select',
+                'default' => 'full',
+                'options' => array(
+                    'full'   => __( 'Full width', 'zionpe-payments' ),
+                    'auto'   => __( 'Fit content (left aligned)', 'zionpe-payments' ),
+                    'center' => __( 'Fit content (centred)', 'zionpe-payments' ),
                 ),
             ),
             'debug' => array(
@@ -977,6 +1010,53 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Verify an express (wallet) payment and mark the order paid.
+     *
+     * The redirect back to the order-received page used to be the only thing
+     * that completed an express order, so a shopper who closed the tab left a
+     * paid charge attached to a pending order. The browser now calls this the
+     * moment the wallet confirms, and the redirect is only a fallback.
+     *
+     * @param WC_Order $order             Order to complete.
+     * @param string   $payment_intent_id Stripe PaymentIntent id.
+     * @return true|WP_Error
+     */
+    public function complete_express_order( $order, $payment_intent_id ) {
+        if ( ! $order || empty( $payment_intent_id ) ) {
+            return new WP_Error( 'zionpe_bad_request', __( 'Missing order or payment.', 'zionpe-payments' ) );
+        }
+        if ( $order->is_paid() ) {
+            return true;
+        }
+
+        $verified = $this->verify_payment( $payment_intent_id, $order );
+        if ( is_wp_error( $verified ) ) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: 1: error, 2: payment intent id */
+                    __( 'ZionPe express payment could not be verified: %1$s (Payment Intent: %2$s)', 'zionpe-payments' ),
+                    $verified->get_error_message(),
+                    $payment_intent_id
+                )
+            );
+            $order->save();
+            return $verified;
+        }
+
+        $order->payment_complete( $payment_intent_id );
+        $order->add_order_note(
+            sprintf(
+                /* translators: %s: payment intent id */
+                __( 'ZionPe express (Apple Pay / Google Pay) payment completed. Payment Intent: %s', 'zionpe-payments' ),
+                $payment_intent_id
+            )
+        );
+        $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
+        $order->save();
+        return true;
+    }
+
+    /**
      * Mask API key for display
      */
     private function mask_key( $key ) {
@@ -1454,7 +1534,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
      * @param WC_Order $order
      * @return bool|WP_Error
      */
-    private function verify_payment( $payment_intent_id, $order ) {
+    protected function verify_payment( $payment_intent_id, $order ) {
         $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/verify-payment';
 
         $verify_body = wp_json_encode( array(
