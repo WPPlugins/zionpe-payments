@@ -80,6 +80,9 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             if ( method_exists( $this, 'ajax_wallet_status' ) ) {
                 add_action( 'wp_ajax_zionpe_wallet_status', array( $this, 'ajax_wallet_status' ) );
             }
+            if ( method_exists( $this, 'ajax_method_availability' ) ) {
+                add_action( 'wp_ajax_zionpe_method_availability', array( $this, 'ajax_method_availability' ) );
+            }
             add_action( 'woocommerce_api_zionpe_webhook', array( $this, 'webhook' ) );
             add_action( 'wp_ajax_zionpe_get_redirect_data', array( $this, 'ajax_get_redirect_data' ) );
             add_action( 'wp_ajax_nopriv_zionpe_get_redirect_data', array( $this, 'ajax_get_redirect_data' ) );
@@ -551,6 +554,14 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     .zionpe-switch input:checked + .zionpe-slider:before{transform:translateX(18px)}
                     .zionpe-switch input:focus + .zionpe-slider{box-shadow:0 0 0 2px #f0f6fc,0 0 0 4px #2271b1}
                     .zionpe-methods-note{max-width:760px;margin:10px 0 0;color:#646970;font-size:12px}
+                    .zionpe-methods li.zionpe-unsupported{opacity:.55}
+                    .zionpe-methods li.zionpe-unsupported .zionpe-drag{visibility:hidden}
+                    .zionpe-pill{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;font-size:10px;font-style:normal;font-weight:600;vertical-align:middle}
+                    .zionpe-pill.ok{background:#edfaef;color:#00450c;border:1px solid #b8e6bf}
+                    .zionpe-pill.bad{background:#fcf0f1;color:#8a2424;border:1px solid #f1c1c4}
+                    .zionpe-pill.wait{background:#f6f7f7;color:#646970;border:1px solid #dcdcde}
+                    .zionpe-pill.soon{background:#f0f6fc;color:#0b4a75;border:1px solid #c5d9ea}
+                    .zionpe-reason{display:block;font-size:11px;color:#8a2424;margin-top:3px}
                 </style>
                 <ul class="zionpe-methods" id="zionpe-methods-list">
                     <?php foreach ( $methods as $method ) : ?>
@@ -562,20 +573,30 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                         }
                         $icon = Zionpe_Payment_Methods::icon_url( $id );
                         ?>
-                        <li data-method="<?php echo esc_attr( $id ); ?>">
+                        <?php $supported = Zionpe_Payment_Methods::is_supported( $id ); ?>
+                        <li data-method="<?php echo esc_attr( $id ); ?>" class="<?php echo $supported ? '' : 'zionpe-unsupported'; ?>">
                             <span class="zionpe-drag" aria-hidden="true">&#x2630;</span>
                             <?php if ( $icon ) : ?>
                                 <img src="<?php echo esc_attr( $icon ); ?>" alt="" />
                             <?php endif; ?>
                             <span class="zionpe-method-text">
-                                <strong><?php echo esc_html( $meta['label'] ); ?></strong>
+                                <strong>
+                                    <?php echo esc_html( $meta['label'] ); ?>
+                                    <?php if ( ! $supported ) : ?>
+                                        <em class="zionpe-pill soon"><?php esc_html_e( 'Coming soon', 'zionpe-payments' ); ?></em>
+                                    <?php else : ?>
+                                        <em class="zionpe-pill wait zionpe-avail" data-for="<?php echo esc_attr( $id ); ?>"><?php esc_html_e( 'Checking…', 'zionpe-payments' ); ?></em>
+                                    <?php endif; ?>
+                                </strong>
                                 <span><?php echo esc_html( $meta['description'] ); ?></span>
+                                <span class="zionpe-reason" data-for="<?php echo esc_attr( $id ); ?>"></span>
                             </span>
                             <label class="zionpe-switch">
                                 <input
                                     type="checkbox"
                                     class="zionpe-method-toggle"
-                                    <?php checked( ! empty( $method['enabled'] ) ); ?>
+                                    <?php checked( $supported && ! empty( $method['enabled'] ) ); ?>
+                                    <?php disabled( ! $supported ); ?>
                                     aria-label="<?php echo esc_attr( $meta['label'] ); ?>"
                                 />
                                 <span class="zionpe-slider"></span>
@@ -613,6 +634,34 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     }
                     $list.on('change', '.zionpe-method-toggle', sync);
                     sync();
+
+                    // What the merchant switched on is a wish; what their Stripe
+                    // account can actually do is the fact. Show the fact.
+                    $.post(ajaxurl, {
+                        action: 'zionpe_method_availability',
+                        nonce: '<?php echo esc_js( wp_create_nonce( 'zionpe_wallet_status' ) ); ?>'
+                    }).done(function(res){
+                        var d = (res && res.data) || {};
+                        var methods = d.methods || {};
+                        $list.find('.zionpe-avail').each(function(){
+                            var id = $(this).data('for');
+                            var info = methods[id];
+                            var $reason = $list.find('.zionpe-reason[data-for="' + id + '"]');
+                            if (!info) {
+                                $(this).remove();
+                                return;
+                            }
+                            if (info.available) {
+                                $(this).attr('class', 'zionpe-pill ok zionpe-avail').text('<?php echo esc_js( __( 'Active on your Stripe account', 'zionpe-payments' ) ); ?>');
+                                $reason.text('');
+                            } else {
+                                $(this).attr('class', 'zionpe-pill bad zionpe-avail').text('<?php echo esc_js( __( 'Not available', 'zionpe-payments' ) ); ?>');
+                                $reason.text(info.reason || '');
+                            }
+                        });
+                    }).fail(function(){
+                        $list.find('.zionpe-avail').remove();
+                    });
                 })(jQuery);
                 </script>
             </td>
@@ -813,6 +862,52 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 'applePay'   => isset( $data['applePay'] ) ? $data['applePay'] : array( 'status' => 'unknown' ),
                 'googlePay'  => isset( $data['googlePay'] ) ? $data['googlePay'] : array( 'status' => 'unknown' ),
                 'link'       => isset( $data['link'] ) ? $data['link'] : array( 'status' => 'unknown' ),
+            )
+        );
+    }
+
+    /**
+     * AJAX: which methods the merchant's Stripe account can actually do.
+     */
+    public function ajax_method_availability() {
+        check_ajax_referer( 'zionpe_wallet_status', 'nonce' );
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            wp_send_json_error( array( 'message' => __( 'Not allowed.', 'zionpe-payments' ) ), 403 );
+        }
+
+        $site_key = $this->get_site_key();
+        if ( empty( $site_key ) ) {
+            wp_send_json_success( array( 'methods' => array() ) );
+        }
+
+        $response = wp_remote_post(
+            rtrim( $this->get_api_url(), '/' ) . '/wp/checkout/method-availability',
+            array(
+                'timeout' => 20,
+                'headers' => array( 'Content-Type' => 'application/json' ),
+                'body'    => wp_json_encode(
+                    array(
+                        'siteKey'  => $site_key,
+                        'currency' => get_woocommerce_currency(),
+                    )
+                ),
+            )
+        );
+
+        if ( is_wp_error( $response ) ) {
+            wp_send_json_success( array( 'methods' => array() ) );
+        }
+
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+        if ( ! is_array( $data ) || empty( $data['success'] ) ) {
+            wp_send_json_success( array( 'methods' => array() ) );
+        }
+
+        wp_send_json_success(
+            array(
+                'country'  => isset( $data['country'] ) ? $data['country'] : '',
+                'currency' => isset( $data['currency'] ) ? $data['currency'] : '',
+                'methods'  => isset( $data['methods'] ) ? $data['methods'] : array(),
             )
         );
     }

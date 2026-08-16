@@ -200,7 +200,12 @@
     },
     
     cacheKey: function() {
-      return 'zionpe_payment_intent_' + this.activeGateway;
+      // The method set is part of the identity of a PaymentIntent: an intent
+      // created for ['card'] can never offer Pay by Bank. Without this, a
+      // shopper who loaded checkout before the merchant switched a method on
+      // kept being served the old intent — the toggle looked broken.
+      var types = (this.gatewayConfig().types || []).slice().sort().join('-');
+      return 'zionpe_payment_intent_' + this.activeGateway + '_' + types;
     },
 
     getCachedPaymentIntent: function(amount) {
@@ -455,7 +460,7 @@
             type: 'accordion',
             defaultCollapsed: false,
             radios: true,
-            spacedAccordionItems: false,
+            spacedAccordionItems: true,
           },
           wallets: {
             applePay: walletCfg.applePay === 'never' ? 'never' : 'auto',
@@ -772,7 +777,7 @@
               type: 'accordion',
               defaultCollapsed: false,
               radios: true,
-              spacedAccordionItems: false,
+              spacedAccordionItems: true,
             },
             wallets: {
               applePay: redirectWallets.applePay === 'never' ? 'never' : 'auto',

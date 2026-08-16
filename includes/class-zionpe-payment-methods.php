@@ -27,6 +27,22 @@ class Zionpe_Payment_Methods {
     const WALLETS = array( 'apple_pay', 'google_pay' );
 
     /**
+     * Is this method live on ZionPe yet? Everything else is listed but locked
+     * off — a merchant can see what is coming without being able to switch on
+     * something the rail has not been tested for end to end.
+     *
+     * @param string $id Catalogue id.
+     * @return bool
+     */
+    public static function is_supported( $id ) {
+        $catalogue = self::catalogue();
+        if ( ! isset( $catalogue[ $id ] ) ) {
+            return false;
+        }
+        return ! isset( $catalogue[ $id ]['supported'] ) || false !== $catalogue[ $id ]['supported'];
+    }
+
+    /**
      * The catalogue. `stripe_type` null = wallet (no PaymentIntent type).
      *
      * @return array<string,array>
@@ -69,24 +85,28 @@ class Zionpe_Payment_Methods {
                 'description' => __( 'Pay later and instalments.', 'zionpe-payments' ),
                 'stripe_type' => 'klarna',
                 'default'     => 'no',
+                'supported'   => false,
             ),
             'afterpay_clearpay' => array(
                 'label'       => __( 'Clearpay / Afterpay', 'zionpe-payments' ),
                 'description' => __( 'Pay in 4 instalments.', 'zionpe-payments' ),
                 'stripe_type' => 'afterpay_clearpay',
                 'default'     => 'no',
+                'supported'   => false,
             ),
             'affirm' => array(
                 'label'       => __( 'Affirm', 'zionpe-payments' ),
                 'description' => __( 'Pay over time (US).', 'zionpe-payments' ),
                 'stripe_type' => 'affirm',
                 'default'     => 'no',
+                'supported'   => false,
             ),
             'cashapp' => array(
                 'label'       => __( 'Cash App Pay', 'zionpe-payments' ),
                 'description' => __( 'Cash App balance or linked card (US).', 'zionpe-payments' ),
                 'stripe_type' => 'cashapp',
                 'default'     => 'no',
+                'supported'   => false,
             ),
         );
     }
@@ -170,7 +190,7 @@ class Zionpe_Payment_Methods {
     public static function enabled_ids( $methods ) {
         $ids = array();
         foreach ( $methods as $m ) {
-            if ( ! empty( $m['enabled'] ) ) {
+            if ( ! empty( $m['enabled'] ) && self::is_supported( $m['id'] ) ) {
                 $ids[] = $m['id'];
             }
         }

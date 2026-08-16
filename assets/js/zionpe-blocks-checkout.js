@@ -63,9 +63,15 @@
     /**
      * Get cached PaymentIntent from sessionStorage
      */
-    const getCachedPaymentIntent = (amount) => {
+    /** Cache key includes the method set — see the classic checkout note. */
+    const blocksCacheKey = (cfg) => {
+        const types = ((cfg && cfg.enabled_payment_method_types) || []).slice().sort().join('-');
+        return 'zionpe_blocks_payment_intent_' + types;
+    };
+
+    const getCachedPaymentIntent = (amount, cfg) => {
         try {
-            const cached = sessionStorage.getItem('zionpe_blocks_payment_intent');
+            const cached = sessionStorage.getItem(blocksCacheKey(cfg));
             if (!cached) return null;
             
             const data = JSON.parse(cached);
@@ -76,7 +82,7 @@
             }
             // Amount changed, clear cache
             console.log('[ZionPe Blocks] Amount changed from', data.amount, 'to', amount, '- will create new PaymentIntent');
-            sessionStorage.removeItem('zionpe_blocks_payment_intent');
+            sessionStorage.removeItem(blocksCacheKey(cfg));
             return null;
         } catch (e) {
             return null;
@@ -86,9 +92,9 @@
     /**
      * Cache PaymentIntent in sessionStorage
      */
-    const cachePaymentIntent = (data) => {
+    const cachePaymentIntent = (data, cfg) => {
         try {
-            sessionStorage.setItem('zionpe_blocks_payment_intent', JSON.stringify(data));
+            sessionStorage.setItem(blocksCacheKey(cfg), JSON.stringify(data));
         } catch (e) {
             console.warn('[ZionPe Blocks] Could not cache PaymentIntent');
         }
@@ -97,9 +103,9 @@
     /**
      * Clear cached PaymentIntent (call after successful payment)
      */
-    const clearCachedPaymentIntent = () => {
+    const clearCachedPaymentIntent = (cfg) => {
         try {
-            sessionStorage.removeItem('zionpe_blocks_payment_intent');
+            sessionStorage.removeItem(blocksCacheKey(cfg));
         } catch (e) {}
     };
 
@@ -348,7 +354,7 @@
                     }
 
                     // Check for cached PaymentIntent first (use pence for comparison)
-                    const cached = getCachedPaymentIntent(cartTotalPence);
+                    const cached = getCachedPaymentIntent(cartTotalPence, settings);
                     if (cached && cached.clientSecret && cached.publishableKey) {
                         console.log('[ZionPe Blocks] Reusing cached PaymentIntent');
                         
@@ -376,7 +382,7 @@
                               type: 'accordion',
                               defaultCollapsed: false,
                               radios: true,
-                              spacedAccordionItems: false,
+                              spacedAccordionItems: true,
                             },
                             // Merchant's own switches + drag order (ZionPe →
                             // Payment methods), not just device support.
@@ -437,7 +443,7 @@
                         publishableKey: data.publishableKey,
                         connectedAccountId: data.connectedAccountId,
                         amount: cartTotalPence
-                    });
+                    }, settings);
 
                     // Initialize Stripe
                     const stripeInstance = window.Stripe(data.publishableKey, {
@@ -461,7 +467,7 @@
                           type: 'accordion',
                           defaultCollapsed: false,
                           radios: true,
-                          spacedAccordionItems: false,
+                          spacedAccordionItems: true,
                         },
                         wallets: zionpeWalletConfig(settings),
                         paymentMethodOrder: zionpeMethodOrder(settings),
@@ -533,7 +539,7 @@
                 if (redirectPaymentIntent) {
                     console.log('[ZionPe] Using redirect payment intent:', redirectPaymentIntent);
                     // Clear cache so next order creates new PaymentIntent
-                    clearCachedPaymentIntent();
+                    clearCachedPaymentIntent(settings);
                     return {
                         type: emitResponse.responseTypes.SUCCESS,
                         meta: {
@@ -620,7 +626,7 @@
                     if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action')) {
                         console.log('[ZionPe] Payment success:', paymentIntent.id);
                         // Clear cache so next order creates new PaymentIntent
-                        clearCachedPaymentIntent();
+                        clearCachedPaymentIntent(settings);
                         setIsProcessing(false);
                         return {
                             type: emitResponse.responseTypes.SUCCESS,

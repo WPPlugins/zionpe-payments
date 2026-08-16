@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.2
+Stable tag: 1.19.3
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,13 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.3 =
+* NEW: Each payment method now shows whether your Stripe account can actually do it — "Active on your Stripe account" or "Not available" with the reason. No more guessing why a method you switched on never appears.
+* FIXED: Pay by Bank could be switched on and still never show at checkout. Bank payments are region-specific (UK open banking, US ACH, Canadian ACSS) and we were falling back to the UK rail when your account country was unknown, which is refused for any non-GBP charge. Your account country is now read from Stripe.
+* FIXED: Switching a method on did not always reach shoppers who already had the checkout open — the saved payment session ignored the change.
+* IMPROVED: Checkout methods render as separate blocks instead of one stacked list.
+* CHANGED: Klarna, Clearpay/Afterpay, Affirm and Cash App Pay are listed as "Coming soon" and cannot be switched on yet. ZionPe currently supports card, Apple Pay, Google Pay, Link and Pay by Bank.
 
 = 1.19.2 =
 * FIXED: The Payment methods list and the Apple Pay status panel showed as empty boxes in ZionPe settings, and the plugin could deactivate itself. A bad edit in 1.19.1 removed the code behind them — restored.
