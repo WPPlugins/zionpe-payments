@@ -37,10 +37,61 @@
     currentAmount: 0,
     selectedPaymentMethodType: null,
 
+    // Which ZionPe gateway the shopper has selected. Each method the merchant
+    // splits out (Klarna, Pay by Bank, …) is its own WooCommerce gateway with
+    // its own radio row, its own container and its own PaymentIntent — so the
+    // element must be built for whichever one is active, not for a single
+    // hardcoded 'zionpe'.
+    activeGateway: 'zionpe',
+
     MAX_RETRIES: 3,
     RETRY_BASE_DELAY: 2000,
 
     REDIRECT_PAYMENT_TYPES: ['pay_by_bank', 'bacs_debit', 'us_bank_account', 'ideal', 'bancontact', 'sofort', 'eps', 'giropay', 'p24', 'acss_debit'],
+
+    /** Every ZionPe gateway on this checkout: { id: { types, order, wallets } } */
+    gateways: function() {
+      var map = (typeof zionpe_wc_params !== 'undefined' && zionpe_wc_params.gateways) || null;
+      if (map && typeof map === 'object' && Object.keys(map).length) { return map; }
+      // Older markup / single-gateway install.
+      return {
+        zionpe: {
+          types: zionpe_wc_params.enabled_payment_method_types || ['card'],
+          order: zionpe_wc_params.payment_method_order || [],
+          wallets: zionpe_wc_params.wallets || {}
+        }
+      };
+    },
+
+    isZionpeGateway: function(id) {
+      return !!this.gateways()[id];
+    },
+
+    gatewayConfig: function() {
+      var cfg = this.gateways()[this.activeGateway];
+      return cfg || { types: ['card'], order: [], wallets: {} };
+    },
+
+    /**
+     * The hidden PaymentIntent input belonging to the ACTIVE gateway. Every
+     * ZionPe row keeps its own field — a shared name would let another row's
+     * empty input win the POST and the order would arrive with no payment.
+     */
+    $intentInput: function() {
+      var field = (this.gatewayConfig() || {}).intentField;
+      if (field) {
+        var $el = $('#' + field);
+        if ($el.length) { return $el; }
+      }
+      return $('#zionpe_payment_intent_id');
+    },
+
+    /** The container belonging to the ACTIVE gateway. */
+    $container: function() {
+      var $el = $('#zionpe-card-element-' + this.activeGateway);
+      if ($el.length) { return $el; }
+      return $('#zionpe-card-element');
+    },
 
     init: function () {
       var self = this;
@@ -65,16 +116,30 @@
       });
 
       $(document).off('.zionpe').on('change.zionpe', 'input[name="payment_method"]', function() {
-        if ($(this).val() === 'zionpe') {
-          self.handlePaymentMethodSelected();
+        var id = $(this).val();
+        if (!self.isZionpeGateway(id)) { return; }
+        if (id !== self.activeGateway) {
+          // Switching between ZionPe methods needs a fresh PaymentIntent —
+          // a Klarna intent cannot be confirmed as a card and vice versa.
+          self.activeGateway = id;
+          self.resetState();
+          self.delayedSetup(150);
+          return;
         }
+        self.handlePaymentMethodSelected();
       });
 
-      $('form.checkout').off('.zionpe').on('checkout_place_order_zionpe.zionpe', function(e) {
-        return self.handleSubmit(e);
+      var $form = $('form.checkout').off('.zionpe');
+      Object.keys(this.gateways()).forEach(function(id) {
+        $form.on('checkout_place_order_' + id + '.zionpe', function(e) {
+          self.activeGateway = id;
+          return self.handleSubmit(e);
+        });
       });
 
-      if ($('#payment_method_zionpe').is(':checked')) {
+      var $checked = $('input[name="payment_method"]:checked');
+      if ($checked.length && this.isZionpeGateway($checked.val())) {
+        this.activeGateway = $checked.val();
         this.delayedSetup(300);
       }
 
@@ -82,11 +147,13 @@
     },
 
     handleCheckoutUpdate: function() {
-      if (!$('#payment_method_zionpe').is(':checked')) {
+      var $checked = $('input[name="payment_method"]:checked');
+      if (!$checked.length || !this.isZionpeGateway($checked.val())) {
         return;
       }
+      this.activeGateway = $checked.val();
 
-      var $container = $('#zionpe-card-element');
+      var $container = this.$container();
       if ($container.length === 0) {
         return;
       }
@@ -132,9 +199,13 @@
       this.stripe = null;
     },
     
+    cacheKey: function() {
+      return 'zionpe_payment_intent_' + this.activeGateway;
+    },
+
     getCachedPaymentIntent: function(amount) {
       try {
-        var cached = sessionStorage.getItem('zionpe_payment_intent');
+        var cached = sessionStorage.getItem(this.cacheKey());
         if (!cached) return null;
         
         var data = JSON.parse(cached);
@@ -143,7 +214,7 @@
           return data;
         }
         console.log('[ZionPe] Amount changed from', data.amount, 'to', amount, '- creating new PaymentIntent');
-        sessionStorage.removeItem('zionpe_payment_intent');
+        sessionStorage.removeItem(this.cacheKey());
         return null;
       } catch (e) {
         return null;
@@ -152,7 +223,7 @@
     
     cachePaymentIntent: function(data) {
       try {
-        sessionStorage.setItem('zionpe_payment_intent', JSON.stringify(data));
+        sessionStorage.setItem(this.cacheKey(), JSON.stringify(data));
       } catch (e) {
         console.warn('[ZionPe] Could not cache PaymentIntent');
       }
@@ -160,7 +231,7 @@
     
     clearCachedPaymentIntent: function() {
       try {
-        sessionStorage.removeItem('zionpe_payment_intent');
+        sessionStorage.removeItem(this.cacheKey());
       } catch (e) {}
     },
 
@@ -177,7 +248,7 @@
         return;
       }
 
-      var $container = $('#zionpe-card-element');
+      var $container = this.$container();
       if ($container.length === 0) {
         console.log('[ZionPe] Container not found');
         return;
@@ -229,7 +300,7 @@
      */
     createPaymentIntentWithRetry: function(cartTotal, attempt) {
       var self = this;
-      var $container = $('#zionpe-card-element');
+      var $container = this.$container();
 
       if (attempt > 0) {
         console.log('[ZionPe] Retry attempt', attempt, 'of', this.MAX_RETRIES);
@@ -365,13 +436,24 @@
           },
         });
 
+        // Render exactly what the merchant switched on, in the order they
+        // dragged the methods into (ZionPe → Payment methods). A wallet set to
+        // 'never' is not offered at all — previously Apple Pay / Google Pay
+        // appeared or vanished purely on device support, with the merchant's
+        // setting having no say.
+        var gwCfg = this.gatewayConfig();
+        var walletCfg = gwCfg.wallets || {};
+        var order = Array.isArray(gwCfg.order) && gwCfg.order.length
+          ? gwCfg.order
+          : ['card', 'google_pay', 'apple_pay', 'link'];
+
         this.paymentElement = this.elements.create('payment', {
           layout: 'tabs',
           wallets: {
-            applePay: 'auto',
-            googlePay: 'auto',
+            applePay: walletCfg.applePay === 'never' ? 'never' : 'auto',
+            googlePay: walletCfg.googlePay === 'never' ? 'never' : 'auto',
           },
-          paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
+          paymentMethodOrder: order,
         });
 
         $container.empty();
@@ -420,7 +502,7 @@
       this.isReady = false;
       
       var self = this;
-      var $container = $('#zionpe-card-element');
+      var $container = this.$container();
       $container.html(
         '<div style="padding: 15px; background: #fee; border: 1px solid #fcc; border-radius: 4px; color: #c00;">' +
         '<strong>Payment form error:</strong><br>' + message +
@@ -523,8 +605,9 @@
           billing_country: billing.address.country,
         },
       };
-      if (Array.isArray(zionpe_wc_params.enabled_payment_method_types) && zionpe_wc_params.enabled_payment_method_types.length > 0) {
-        payload.paymentMethodTypes = zionpe_wc_params.enabled_payment_method_types;
+      var gwTypes = this.gatewayConfig().types;
+      if (Array.isArray(gwTypes) && gwTypes.length > 0) {
+        payload.paymentMethodTypes = gwTypes;
       }
       return $.ajax({
         url: apiUrl + '/wp/checkout/create-intent',
@@ -597,7 +680,7 @@
           
           self.paymentConfirmed = true;
           self.paymentIntentId = result.paymentIntent.id;
-          $('#zionpe_payment_intent_id').val(result.paymentIntent.id);
+          self.$intentInput().val(result.paymentIntent.id);
           
           self.clearCachedPaymentIntent();
 
@@ -675,10 +758,16 @@
           if (data.connectedAccountId) opts.stripeAccount = data.connectedAccountId;
           var stripe = Stripe(data.publishableKey || '', opts);
           var elements = stripe.elements({ clientSecret: data.clientSecret });
+          var redirectWallets = zionpe_wc_params.wallets || {};
           var paymentElement = elements.create('payment', {
             layout: 'tabs',
-            wallets: { applePay: 'auto', googlePay: 'auto' },
-            paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
+            wallets: {
+              applePay: redirectWallets.applePay === 'never' ? 'never' : 'auto',
+              googlePay: redirectWallets.googlePay === 'never' ? 'never' : 'auto',
+            },
+            paymentMethodOrder: (zionpe_wc_params.payment_method_order && zionpe_wc_params.payment_method_order.length)
+              ? zionpe_wc_params.payment_method_order
+              : ['card', 'google_pay', 'apple_pay', 'link'],
           });
           var container = document.getElementById('zionpe-card-element');
           if (!container) {
@@ -832,7 +921,7 @@
         '<p style="margin: 8px 0 0 0; color: #666;">Creating your order...</p>'
       );
       
-      $('#zionpe_payment_intent_id').val(paymentIntentId);
+      this.$intentInput().val(paymentIntentId);
       
       this.paymentConfirmed = true;
       this.paymentIntentId = paymentIntentId;

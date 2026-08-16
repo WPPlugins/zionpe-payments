@@ -26,6 +26,26 @@
     const description = settings.description || 'Pay securely using your credit or debit card.';
 
     /**
+     * Wallet switches come from the merchant's settings, not from device
+     * support alone — a merchant who switched Apple Pay off must never see it.
+     */
+    const zionpeWalletConfig = (cfg) => {
+        const w = (cfg && cfg.wallets) || {};
+        return {
+            applePay: w.applePay === 'never' ? 'never' : 'auto',
+            googlePay: w.googlePay === 'never' ? 'never' : 'auto',
+        };
+    };
+
+    /** The order the merchant dragged the methods into. */
+    const zionpeMethodOrder = (cfg) => {
+        const order = cfg && cfg.payment_method_order;
+        return Array.isArray(order) && order.length
+            ? order
+            : ['card', 'google_pay', 'apple_pay', 'link'];
+    };
+
+    /**
      * Check for redirect return from Pay By Bank or other async payments
      */
     const checkRedirectReturn = () => {
@@ -166,6 +186,14 @@
      */
     const ZionpePaymentMethod = (props) => {
         const { eventRegistration, emitResponse, billing } = props || {};
+
+        // Each ZionPe row on a Blocks checkout (the combined gateway plus every
+        // method the merchant split out) has its own settings blob and its own
+        // Element container — otherwise the second row would mount into the
+        // first one's node and neither would work.
+        const methodName = (props && props.zionpeName) || 'zionpe';
+        const settings = getSetting(methodName + '_data', {});
+        const containerId = 'zionpe-payment-element-' + methodName;
         const { onPaymentSetup } = eventRegistration || {};
         
         const [stripe, setStripe] = useState(null);
@@ -342,11 +370,10 @@
                         
                         const paymentEl = elementsInstance.create('payment', {
                             layout: 'tabs',
-                            wallets: {
-                                applePay: 'auto',
-                                googlePay: 'auto',
-                            },
-                            paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
+                            // Merchant's own switches + drag order (ZionPe →
+                            // Payment methods), not just device support.
+                            wallets: zionpeWalletConfig(settings),
+                            paymentMethodOrder: zionpeMethodOrder(settings),
                         });
                         
                         setStripe(stripeInstance);
@@ -423,11 +450,8 @@
 
                     const paymentEl = elementsInstance.create('payment', {
                         layout: 'tabs',
-                        wallets: {
-                            applePay: 'auto',
-                            googlePay: 'auto',
-                        },
-                        paymentMethodOrder: ['card', 'google_pay', 'apple_pay', 'link'],
+                        wallets: zionpeWalletConfig(settings),
+                        paymentMethodOrder: zionpeMethodOrder(settings),
                     });
 
                     setStripe(stripeInstance);
@@ -458,7 +482,7 @@
         useEffect(() => {
             if (!paymentElement || !billingComplete) return;
 
-            const container = document.getElementById('zionpe-payment-element');
+            const container = document.getElementById(containerId);
             if (container) {
                 try {
                     paymentElement.mount(container);
@@ -718,7 +742,7 @@
         // RENDER: Payment element
         return createElement('div', { className: 'zionpe-blocks-payment' },
             createElement('div', {
-                id: 'zionpe-payment-element',
+                id: containerId,
                 style: {
                     padding: '10px 0',
                     minHeight: '150px',
@@ -740,25 +764,42 @@
     /**
      * Label component
      */
-    const ZionpeLabel = () => {
+    const ZionpeLabel = (props) => {
+        const cfg = getSetting(((props && props.zionpeName) || 'zionpe') + '_data', {});
+        const label = cfg.title || title;
         return createElement('span', {
             style: { display: 'flex', alignItems: 'center', gap: '8px' },
-        }, decodeEntities(title));
+        }, decodeEntities(label));
     };
 
     /**
      * Register payment method
      */
-    registerPaymentMethod({
-        name: 'zionpe',
-        label: createElement(ZionpeLabel, null),
-        content: createElement(ZionpePaymentMethod, null),
-        edit: createElement('div', null, title),
-        canMakePayment: () => true,
-        ariaLabel: title,
-        supports: {
-            features: settings.supports || ['products'],
-        },
+    const registerZionpeMethod = (name) => {
+        const cfg = getSetting(name + '_data', {});
+        const label = cfg.title || title;
+        registerPaymentMethod({
+            name: name,
+            label: createElement(ZionpeLabel, { zionpeName: name }),
+            content: createElement(ZionpePaymentMethod, { zionpeName: name }),
+            edit: createElement('div', null, label),
+            canMakePayment: () => true,
+            ariaLabel: label,
+            supports: {
+                features: cfg.supports || settings.supports || ['products'],
+            },
+        });
+    };
+
+    registerZionpeMethod('zionpe');
+
+    // Methods the merchant promoted to their own WooCommerce row. Without this
+    // they would vanish from a Blocks checkout entirely: the combined gateway
+    // stops offering them and nothing else would register them.
+    (settings.method_gateways || []).forEach(function (name) {
+        if (name && name !== 'zionpe') {
+            registerZionpeMethod(name);
+        }
     });
 
 })();

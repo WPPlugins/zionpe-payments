@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.18.0
+Stable tag: 1.19.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,16 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.0 =
+* NEW: Apple Pay / Google Pay express buttons on the cart and checkout pages — one tap, the wallet fills in the email and delivery address. Off by default; switch it on in ZionPe settings after testing. Your store always prices the order, never the wallet.
+* NEW: Any method can now be its own payment option at checkout. Enable "ZionPe — Klarna" (or Pay by Bank, Clearpay, …) in WooCommerce → Settings → Payments and it gets its own row, its own toggle and its own place in the list, alongside every other gateway.
+* NEW: Apple Pay status panel in ZionPe settings — see whether your domain is verified and registered, and activate it with one button.
+* NEW: Payment methods are now a switch-and-drag list in ZionPe settings. Turn each method on or off, and drag them into the order your customers see at checkout — the top one appears first.
+* NEW: Apple Pay and Google Pay are now proper switches. Turn one off and it never appears; turn it on and it shows wherever the shopper's device supports it.
+* FIXED: Apple Pay often never appeared at all. Your store's domain is now registered with Stripe automatically the first time a checkout loads, which is what Apple Pay (and Link) require.
+* NEW: More methods available — Clearpay/Afterpay, Affirm and Cash App Pay, alongside cards, Link, Pay by Bank and Klarna.
+* NEW: The payment methods you offer now show as icons next to ZionPe Payments in WooCommerce → Settings → Payments and at checkout.
 
 = 1.18.0 =
 * FIXED: Classic (shortcode) WooCommerce checkout now sends the customer's billing name, email, phone and address with the payment. Orders paid this way used to show "No billing details were captured" in your ZionPe dashboard, and card postcode/address checks had nothing to match against.

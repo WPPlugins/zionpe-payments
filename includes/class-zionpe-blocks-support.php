@@ -21,6 +21,22 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
     protected $name = 'zionpe';
 
     /**
+     * WooCommerce gateway id this Blocks type represents. The combined gateway
+     * uses 'zionpe'; a method the merchant split out uses 'zionpe_<method>'.
+     *
+     * @var string
+     */
+    private $gateway_id = 'zionpe';
+
+    /**
+     * @param string $gateway_id WooCommerce gateway id.
+     */
+    public function __construct( $gateway_id = 'zionpe' ) {
+        $this->gateway_id = $gateway_id;
+        $this->name       = $gateway_id;
+    }
+
+    /**
      * Gateway instance
      *
      * @var Zionpe_WC_Gateway
@@ -31,9 +47,9 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
      * Initializes the payment method type
      */
     public function initialize() {
-        $this->settings = get_option( 'woocommerce_zionpe_settings', array() );
+        $this->settings = get_option( 'woocommerce_' . $this->gateway_id . '_settings', array() );
         $gateways       = WC()->payment_gateways->payment_gateways();
-        $this->gateway  = isset( $gateways['zionpe'] ) ? $gateways['zionpe'] : null;
+        $this->gateway  = isset( $gateways[ $this->gateway_id ] ) ? $gateways[ $this->gateway_id ] : null;
     }
 
     /**
@@ -81,6 +97,29 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
     }
 
     /**
+     * Gateway ids of the methods the merchant promoted to their own row.
+     * Only the combined gateway advertises them, so the script registers each
+     * one exactly once.
+     *
+     * @return array
+     */
+    private function sibling_gateway_ids() {
+        if ( 'zionpe' !== $this->gateway_id || ! class_exists( 'Zionpe_Payment_Methods' ) || ! $this->gateway ) {
+            return array();
+        }
+        if ( ! method_exists( $this->gateway, 'method_has_own_gateway' ) ) {
+            return array();
+        }
+        $ids = array();
+        foreach ( $this->gateway->get_enabled_method_ids() as $mid ) {
+            if ( $this->gateway->method_has_own_gateway( $mid ) ) {
+                $ids[] = 'zionpe_' . $mid;
+            }
+        }
+        return $ids;
+    }
+
+    /**
      * Returns an array of key=>value pairs of data made available to the payment methods script
      *
      * @return array
@@ -93,6 +132,12 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
         if ( $this->gateway ) {
             $site_key = $this->gateway->get_option( 'site_key', '' );
             $api_url = $this->gateway->get_option( 'api_base_url', '' );
+        }
+        // Per-method rows never carry their own credentials.
+        if ( empty( $site_key ) && 'zionpe' !== $this->gateway_id ) {
+            $main     = get_option( 'woocommerce_zionpe_settings', array() );
+            $site_key = isset( $main['site_key'] ) ? $main['site_key'] : '';
+            $api_url  = isset( $main['api_base_url'] ) ? $main['api_base_url'] : '';
         }
         
         // Fallback to main plugin settings
@@ -111,6 +156,20 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
             'site_key'     => $site_key,
             'currency'     => get_woocommerce_currency(),
             'enabled_payment_method_types' => $this->gateway ? $this->gateway->get_enabled_payment_method_types() : array( 'card' ),
+            // Same source of truth as the classic checkout: the merchant's
+            // drag order and their wallet switches.
+            'payment_method_order'         => $this->gateway
+                ? ( method_exists( $this->gateway, 'get_own_checkout_method_ids' )
+                    ? $this->gateway->get_own_checkout_method_ids()
+                    : $this->gateway->get_enabled_method_ids() )
+                : array( 'card' ),
+            // Rows the merchant split out — the script registers one Blocks
+            // payment method per entry.
+            'method_gateways'              => $this->sibling_gateway_ids(),
+            'wallets'                      => array(
+                'applePay'  => ( $this->gateway && $this->gateway->is_wallet_enabled( 'apple_pay' ) ) ? 'auto' : 'never',
+                'googlePay' => ( $this->gateway && $this->gateway->is_wallet_enabled( 'google_pay' ) ) ? 'auto' : 'never',
+            ),
         );
     }
 }

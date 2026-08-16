@@ -1,0 +1,325 @@
+/**
+ * ZionPe Express Checkout — Apple Pay / Google Pay buttons on cart & checkout.
+ *
+ * Flow (nothing is charged until WooCommerce has priced the order):
+ *   1. ask the store for the cart snapshot
+ *   2. mount Stripe's Express Checkout Element with those totals
+ *   3. the shopper's address / shipping choice re-quotes against the real cart
+ *   4. on confirm: the store creates the order and returns the ONLY amount we
+ *      may charge, we create a PaymentIntent for it and confirm the wallet
+ *
+ * @package ZionPe_Payments
+ * @since 1.19.0
+ */
+(function ($) {
+  'use strict';
+
+  if (typeof zionpe_express_params === 'undefined') {
+    return;
+  }
+  if (window.ZionpeExpressLoaded) {
+    return;
+  }
+  window.ZionpeExpressLoaded = true;
+
+  var P = zionpe_express_params;
+
+  function endpoint(name) {
+    return P.ajax_url.replace('%%endpoint%%', name);
+  }
+
+  function post(name, data) {
+    return $.post(endpoint(name), $.extend({ nonce: P.nonce }, data || {}));
+  }
+
+  function showError(message) {
+    var $el = $('#zionpe-express-error');
+    if ($el.length) {
+      $el.text(message || '');
+    }
+    if (message) {
+      console.error('[ZionPe Express]', message);
+    }
+  }
+
+  var Express = {
+    stripe: null,
+    elements: null,
+    element: null,
+    snapshot: null,
+    chosenRate: null,
+
+    start: function () {
+      var self = this;
+      var $mount = $('#zionpe-express-checkout');
+      if (!$mount.length || typeof Stripe === 'undefined') {
+        return;
+      }
+
+      post('zionpe_express_init')
+        .done(function (res) {
+          if (!res || !res.success || !res.data) {
+            return; // empty cart — nothing to express-checkout
+          }
+          self.snapshot = res.data;
+          self.loadConfig();
+        })
+        .fail(function () {
+          // Silent: the normal checkout is untouched and still works.
+        });
+    },
+
+    loadConfig: function () {
+      var self = this;
+      $.ajax({
+        url: P.api_base_url + '/wp/checkout/get-config',
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ siteKey: P.site_key }),
+        timeout: 20000,
+      })
+        .done(function (cfg) {
+          if (!cfg || !cfg.success || !cfg.publishableKey) {
+            return;
+          }
+          var opts = {};
+          if (cfg.connectedAccountId) {
+            opts.stripeAccount = cfg.connectedAccountId;
+          }
+          self.stripe = Stripe(cfg.publishableKey, opts);
+          self.mount();
+        })
+        .fail(function () {
+          showError('');
+        });
+    },
+
+    mount: function () {
+      var self = this;
+      var snap = this.snapshot;
+
+      // `mode: 'payment'` with the current total — the sheet needs an amount to
+      // display before an order exists. The charge itself is created later,
+      // for the total WooCommerce calculates.
+      this.elements = this.stripe.elements({
+        mode: 'payment',
+        amount: Math.max(snap.total, 50),
+        currency: snap.currency,
+      });
+
+      this.element = this.elements.create('expressCheckout', {
+        paymentMethods: {
+          applePay: P.wallets.applePay === 'never' ? 'never' : 'auto',
+          googlePay: P.wallets.googlePay === 'never' ? 'never' : 'auto',
+          link: 'never',
+        },
+        buttonTheme: { applePay: P.button.theme === 'white' ? 'white' : 'black' },
+        buttonHeight: P.button.height || 48,
+      });
+
+      // If no wallet is usable on this device the element reports zero methods —
+      // remove the empty space rather than leaving a gap above the form.
+      this.element.on('ready', function (event) {
+        var available = event && event.availablePaymentMethods;
+        if (!available || (!available.applePay && !available.googlePay)) {
+          $('.zionpe-express-wrap').hide();
+        }
+      });
+
+      this.element.on('click', function (event) {
+        event.resolve({
+          emailRequired: true,
+          phoneNumberRequired: false,
+          shippingAddressRequired: !!self.snapshot.needsShipping,
+          allowedShippingCountries: undefined,
+          lineItems: self.snapshot.displayItems || [],
+          shippingRates: self.snapshot.needsShipping
+            ? (self.snapshot.shippingRates && self.snapshot.shippingRates.length
+                ? self.snapshot.shippingRates
+                : [{ id: 'pending', displayName: 'Shipping', amount: 0 }])
+            : undefined,
+        });
+      });
+
+      this.element.on('shippingaddresschange', function (event) {
+        var addr = event.address || {};
+        post('zionpe_express_shipping', {
+          country: addr.country || '',
+          state: addr.state || '',
+          postcode: addr.postal_code || '',
+          city: addr.city || '',
+          rate_id: self.chosenRate || '',
+        })
+          .done(function (res) {
+            if (!res || !res.success) {
+              event.reject();
+              return;
+            }
+            self.snapshot = res.data;
+            var rates = res.data.shippingRates || [];
+            if (res.data.needsShipping && rates.length === 0) {
+              event.reject(); // we do not ship there
+              return;
+            }
+            self.chosenRate = rates.length ? rates[0].id : null;
+            event.resolve({
+              lineItems: res.data.displayItems || [],
+              shippingRates: res.data.needsShipping ? rates : undefined,
+            });
+          })
+          .fail(function () {
+            event.reject();
+          });
+      });
+
+      this.element.on('shippingratechange', function (event) {
+        var rate = event.shippingRate || {};
+        self.chosenRate = rate.id || null;
+        post('zionpe_express_shipping', { rate_id: self.chosenRate })
+          .done(function (res) {
+            if (!res || !res.success) {
+              event.reject();
+              return;
+            }
+            self.snapshot = res.data;
+            event.resolve({ lineItems: res.data.displayItems || [] });
+          })
+          .fail(function () {
+            event.reject();
+          });
+      });
+
+      this.element.on('confirm', function (event) {
+        self.confirm(event);
+      });
+
+      this.element.mount('#zionpe-express-checkout');
+    },
+
+    /**
+     * The wallet has authorised. Create the order first — WooCommerce decides
+     * the amount — then charge exactly that.
+     */
+    confirm: function (event) {
+      var self = this;
+      var billing = (event.billingDetails || {});
+      var shipping = (event.shippingAddress || {});
+      var addr = billing.address || {};
+      var shipAddr = shipping.address || {};
+      var name = (shipping.name || billing.name || '').trim();
+      var parts = name.split(' ');
+
+      var payer = {
+        email: billing.email || '',
+        phone: billing.phone || '',
+        first_name: parts.shift() || '',
+        last_name: parts.join(' ') || '',
+        address_1: shipAddr.line1 || addr.line1 || '',
+        address_2: shipAddr.line2 || addr.line2 || '',
+        city: shipAddr.city || addr.city || '',
+        state: shipAddr.state || addr.state || '',
+        postcode: shipAddr.postal_code || addr.postal_code || '',
+        country: shipAddr.country || addr.country || '',
+      };
+
+      post('zionpe_express_create_order', {
+        payer: JSON.stringify(payer),
+        rate_id: self.chosenRate || '',
+      })
+        .done(function (res) {
+          if (!res || !res.success || !res.data) {
+            showError((res && res.data && res.data.message) || 'Could not create your order.');
+            event.paymentFailed({ reason: 'fail' });
+            return;
+          }
+          var order = res.data;
+
+          $.ajax({
+            url: P.api_base_url + '/wp/checkout/create-intent',
+            method: 'POST',
+            contentType: 'application/json',
+            timeout: 30000,
+            data: JSON.stringify({
+              siteKey: P.site_key,
+              amount: order.total,
+              currency: order.currency,
+              description: 'WooCommerce Order #' + order.orderId,
+              siteUrl: window.location.origin,
+              customerEmail: payer.email,
+              customerName: (payer.first_name + ' ' + payer.last_name).trim(),
+              orderId: order.orderId,
+              orderKey: order.orderKey,
+              paymentMethodTypes: ['card'],
+              metadata: {
+                customer_name: (payer.first_name + ' ' + payer.last_name).trim(),
+                customer_phone: payer.phone,
+                billing_city: payer.city,
+                billing_postcode: payer.postcode,
+                billing_country: payer.country,
+                express_checkout: 'yes',
+              },
+            }),
+          })
+            .done(function (intent) {
+              if (!intent || !intent.success || !intent.clientSecret) {
+                showError((intent && intent.message) || 'Could not start the payment.');
+                event.paymentFailed({ reason: 'fail' });
+                return;
+              }
+
+              self.stripe
+                .confirmPayment({
+                  elements: self.elements,
+                  clientSecret: intent.clientSecret,
+                  confirmParams: {
+                    return_url: order.returnUrl,
+                    payment_method_data: {
+                      billing_details: {
+                        name: (payer.first_name + ' ' + payer.last_name).trim(),
+                        email: payer.email,
+                        phone: payer.phone,
+                        address: {
+                          line1: payer.address_1,
+                          line2: payer.address_2,
+                          city: payer.city,
+                          state: payer.state,
+                          postal_code: payer.postcode,
+                          country: payer.country,
+                        },
+                      },
+                    },
+                  },
+                  redirect: 'if_required',
+                })
+                .then(function (result) {
+                  if (result.error) {
+                    showError(result.error.message);
+                    event.paymentFailed({ reason: 'fail' });
+                    return;
+                  }
+                  // Paid. The store's normal verification runs on the
+                  // order-received page, exactly as for a redirect payment.
+                  window.location.href =
+                    order.returnUrl +
+                    (order.returnUrl.indexOf('?') === -1 ? '?' : '&') +
+                    'payment_intent=' +
+                    encodeURIComponent(result.paymentIntent.id) +
+                    '&redirect_status=succeeded';
+                });
+            })
+            .fail(function () {
+              showError('Could not reach ZionPe to start the payment.');
+              event.paymentFailed({ reason: 'fail' });
+            });
+        })
+        .fail(function () {
+          showError('Could not create your order.');
+          event.paymentFailed({ reason: 'fail' });
+        });
+    },
+  };
+
+  $(function () {
+    Express.start();
+  });
+})(jQuery);
