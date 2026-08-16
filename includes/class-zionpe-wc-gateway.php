@@ -433,67 +433,28 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
-     * Does this method have its own WooCommerce gateway row switched on?
-     *
-     * @param string $method_id Catalogue id.
-     * @return bool
-     */
-    public function method_has_own_gateway( $method_id ) {
-        if ( 'zionpe' !== $this->id ) {
-            return false;
-        }
-        $settings = get_option( 'woocommerce_zionpe_' . $method_id . '_settings', array() );
-        return is_array( $settings ) && isset( $settings['enabled'] ) && 'yes' === $settings['enabled'];
-    }
-
-    /**
-     * What THIS gateway offers at checkout: everything the merchant switched
-     * on, minus the methods they promoted to their own row. Without this
-     * subtraction a split-out method would appear twice — once as its own
-     * radio option and again as a tab inside ZionPe Payments.
+     * What this gateway offers at checkout — every method the merchant switched
+     * on, in the order they arranged. ZionPe stays a SINGLE row in
+     * WooCommerce → Settings → Payments on purpose: a row per method turned that
+     * screen into a wall of ZionPe entries and made it ambiguous which one the
+     * shopper had actually picked. The methods live inside this one row and are
+     * managed in one place.
      *
      * @return array
      */
     public function get_own_checkout_method_ids() {
-        $ids = $this->get_enabled_method_ids();
-        if ( 'zionpe' !== $this->id ) {
-            return $ids;
-        }
-        $own = array();
-        foreach ( $ids as $id ) {
-            if ( ! $this->method_has_own_gateway( $id ) ) {
-                $own[] = $id;
-            }
-        }
-        return $own;
+        return $this->get_enabled_method_ids();
     }
 
     /**
-     * Is at least one per-method gateway switched on?
-     *
-     * @return bool
-     */
-    public function has_enabled_method_gateway() {
-        if ( 'zionpe' !== $this->id || ! class_exists( 'Zionpe_Payment_Methods' ) ) {
-            return false;
-        }
-        foreach ( array_keys( Zionpe_Payment_Methods::catalogue() ) as $id ) {
-            if ( $this->method_has_own_gateway( $id ) ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Every ZionPe gateway rendered on this checkout, keyed by WooCommerce
-     * gateway id: which Stripe types it may use, the tab order, its wallet
-     * switches, and where its Element + hidden intent field live.
+     * The one ZionPe row on this checkout: which Stripe types it may use, the
+     * merchant's order, their wallet switches, and where its Element and hidden
+     * intent field live.
      *
      * @return array
      */
     public function build_gateway_map() {
-        $map = array(
+        return array(
             $this->id => array(
                 'types'       => $this->get_enabled_payment_method_types(),
                 'order'       => $this->get_own_checkout_method_ids(),
@@ -505,31 +466,6 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 'intentField' => $this->get_intent_input_name(),
             ),
         );
-
-        if ( 'zionpe' !== $this->id || ! class_exists( 'Zionpe_Payment_Methods' ) ) {
-            return $map;
-        }
-
-        $catalogue = Zionpe_Payment_Methods::catalogue();
-        foreach ( $this->get_enabled_method_ids() as $mid ) {
-            if ( ! $this->method_has_own_gateway( $mid ) || ! isset( $catalogue[ $mid ] ) ) {
-                continue;
-            }
-            $gid  = 'zionpe_' . $mid;
-            $type = isset( $catalogue[ $mid ]['stripe_type'] ) ? $catalogue[ $mid ]['stripe_type'] : null;
-            $map[ $gid ] = array(
-                'types'       => array( $type ? $type : 'card' ),
-                'order'       => array( $mid ),
-                'wallets'     => array(
-                    'applePay'  => 'apple_pay' === $mid ? 'auto' : 'never',
-                    'googlePay' => 'google_pay' === $mid ? 'auto' : 'never',
-                ),
-                'container'   => 'zionpe-card-element-' . $gid,
-                'intentField' => 'zionpe_payment_intent_id_' . $gid,
-            );
-        }
-
-        return $map;
     }
 
     /**
@@ -543,352 +479,6 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             return true;
         }
         return Zionpe_Payment_Methods::wallet_enabled( $this->get_payment_methods(), $wallet );
-    }
-
-    /**
-     * Method icons for the WooCommerce providers list and the checkout title —
-     * the merchant sees at a glance what this gateway actually offers, the same
-     * way the Woo row shows its card/wallet marks.
-     *
-     * @return string
-     */
-    public function get_icon() {
-        if ( ! class_exists( 'Zionpe_Payment_Methods' ) ) {
-            return parent::get_icon();
-        }
-        $html = '';
-        if ( $this->icon ) {
-            $html .= '<img src="' . esc_attr( $this->icon ) . '" alt="' . esc_attr( $this->method_title ) . '" style="max-height:24px;width:auto;vertical-align:middle;" />';
-        }
-        foreach ( $this->get_own_checkout_method_ids() as $id ) {
-            $url = Zionpe_Payment_Methods::icon_url( $id );
-            if ( ! $url ) {
-                continue;
-            }
-            $catalogue = Zionpe_Payment_Methods::catalogue();
-            $label     = isset( $catalogue[ $id ]['label'] ) ? $catalogue[ $id ]['label'] : $id;
-            $html     .= '<img src="' . esc_attr( $url ) . '" alt="' . esc_attr( $label ) . '" title="' . esc_attr( $label ) . '" style="max-height:24px;width:auto;margin-left:4px;vertical-align:middle;" />';
-        }
-        return apply_filters( 'woocommerce_gateway_icon', $html, $this->id );
-    }
-
-    /**
-     * Settings field: sortable list of methods with a switch each.
-     *
-     * @param string $key  Field key.
-     * @param array  $data Field data.
-     * @return string
-     */
-    public function generate_zionpe_methods_html( $key, $data ) {
-        if ( ! class_exists( 'Zionpe_Payment_Methods' ) ) {
-            return '';
-        }
-        $field_key = $this->get_field_key( $key );
-        $catalogue = Zionpe_Payment_Methods::catalogue();
-        $methods   = $this->get_payment_methods();
-
-        ob_start();
-        ?>
-        <tr valign="top">
-            <td colspan="2" style="padding-left:0;">
-                <style>
-                    .zionpe-methods{max-width:760px;margin:0;padding:0;list-style:none;border:1px solid #dcdcde;border-radius:8px;overflow:hidden;background:#fff}
-                    .zionpe-methods li{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid #f0f0f1;background:#fff}
-                    .zionpe-methods li:last-child{border-bottom:0}
-                    .zionpe-methods li.zionpe-dragging{background:#f6f7f7;box-shadow:0 2px 8px rgba(0,0,0,.12)}
-                    .zionpe-drag{cursor:grab;color:#a7aaad;font-size:16px;line-height:1;user-select:none}
-                    .zionpe-drag:active{cursor:grabbing}
-                    .zionpe-methods img{width:40px;height:28px;flex:0 0 40px}
-                    .zionpe-method-text{flex:1 1 auto;min-width:0}
-                    .zionpe-method-text strong{display:block;font-size:13px;color:#1d2327}
-                    .zionpe-method-text span{display:block;font-size:12px;color:#646970;margin-top:2px}
-                    .zionpe-switch{position:relative;display:inline-block;width:40px;height:22px;flex:0 0 40px}
-                    .zionpe-switch input{opacity:0;width:0;height:0;position:absolute}
-                    .zionpe-slider{position:absolute;inset:0;background:#c3c4c7;border-radius:22px;transition:.15s;cursor:pointer}
-                    .zionpe-slider:before{content:"";position:absolute;height:16px;width:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
-                    .zionpe-switch input:checked + .zionpe-slider{background:#2271b1}
-                    .zionpe-switch input:checked + .zionpe-slider:before{transform:translateX(18px)}
-                    .zionpe-switch input:focus + .zionpe-slider{box-shadow:0 0 0 2px #f0f6fc,0 0 0 4px #2271b1}
-                    .zionpe-methods-note{max-width:760px;margin:10px 0 0;color:#646970;font-size:12px}
-                </style>
-                <ul class="zionpe-methods" id="zionpe-methods-list">
-                    <?php foreach ( $methods as $method ) : ?>
-                        <?php
-                        $id   = $method['id'];
-                        $meta = isset( $catalogue[ $id ] ) ? $catalogue[ $id ] : null;
-                        if ( ! $meta ) {
-                            continue;
-                        }
-                        $icon = Zionpe_Payment_Methods::icon_url( $id );
-                        ?>
-                        <li data-method="<?php echo esc_attr( $id ); ?>">
-                            <span class="zionpe-drag" aria-hidden="true">&#x2630;</span>
-                            <?php if ( $icon ) : ?>
-                                <img src="<?php echo esc_attr( $icon ); ?>" alt="" />
-                            <?php endif; ?>
-                            <span class="zionpe-method-text">
-                                <strong><?php echo esc_html( $meta['label'] ); ?></strong>
-                                <span><?php echo esc_html( $meta['description'] ); ?></span>
-                            </span>
-                            <label class="zionpe-switch">
-                                <input
-                                    type="checkbox"
-                                    class="zionpe-method-toggle"
-                                    <?php checked( ! empty( $method['enabled'] ) ); ?>
-                                    aria-label="<?php echo esc_attr( $meta['label'] ); ?>"
-                                />
-                                <span class="zionpe-slider"></span>
-                            </label>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
-                <p class="zionpe-methods-note">
-                    <?php esc_html_e( 'Apple Pay and Google Pay need card payments switched on — they are card wallets. Both only appear on devices that support them (Apple Pay on Safari/iOS, Google Pay on Chrome/Android).', 'zionpe-payments' ); ?>
-                </p>
-                <input type="hidden" name="<?php echo esc_attr( $field_key ); ?>" id="<?php echo esc_attr( $field_key ); ?>" value="<?php echo esc_attr( wp_json_encode( $methods ) ); ?>" />
-                <script>
-                (function($){
-                    var $list = $('#zionpe-methods-list');
-                    var $input = $('#<?php echo esc_js( $field_key ); ?>');
-                    if (!$list.length) { return; }
-                    function sync() {
-                        var out = [];
-                        $list.children('li').each(function(){
-                            out.push({
-                                id: $(this).data('method'),
-                                enabled: $(this).find('.zionpe-method-toggle').is(':checked')
-                            });
-                        });
-                        $input.val(JSON.stringify(out));
-                    }
-                    if ($.fn.sortable) {
-                        $list.sortable({
-                            handle: '.zionpe-drag',
-                            axis: 'y',
-                            placeholder: 'zionpe-dragging',
-                            start: function(e, ui){ ui.item.addClass('zionpe-dragging'); },
-                            stop: function(e, ui){ ui.item.removeClass('zionpe-dragging'); sync(); }
-                        });
-                    }
-                    $list.on('change', '.zionpe-method-toggle', sync);
-                    sync();
-                })(jQuery);
-                </script>
-            </td>
-        </tr>
-        <?php
-        return ob_get_clean();
-    }
-
-    /**
-     * Settings field: Apple Pay readiness panel.
-     *
-     * Apple Pay is the one method a merchant cannot debug alone — it needs a
-     * domain registered with Stripe AND Apple able to read the association file
-     * on their store. Before this panel, a merchant who switched Apple Pay on
-     * simply never saw the button and had no way to find out why.
-     *
-     * @param string $key  Field key.
-     * @param array  $data Field data.
-     * @return string
-     */
-    public function generate_zionpe_wallet_status_html( $key, $data ) {
-        $domain = wp_parse_url( home_url(), PHP_URL_HOST );
-        ob_start();
-        ?>
-        <tr valign="top">
-            <th scope="row" class="titledesc"><?php echo esc_html( isset( $data['title'] ) ? $data['title'] : '' ); ?></th>
-            <td class="forminp">
-                <style>
-                    .zionpe-wallet-panel{max-width:760px;border:1px solid #dcdcde;border-radius:8px;background:#fff;padding:16px}
-                    .zionpe-wallet-row{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid #f0f0f1;font-size:13px}
-                    .zionpe-wallet-row:last-of-type{border-bottom:0}
-                    .zionpe-wallet-row b{flex:0 0 220px;font-weight:600;color:#1d2327}
-                    .zionpe-pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
-                    .zionpe-pill.ok{background:#edfaef;color:#00450c;border:1px solid #b8e6bf}
-                    .zionpe-pill.bad{background:#fcf0f1;color:#8a2424;border:1px solid #f1c1c4}
-                    .zionpe-pill.wait{background:#fcf9e8;color:#674600;border:1px solid #f0e2a1}
-                    .zionpe-wallet-actions{margin-top:14px;display:flex;align-items:center;gap:10px}
-                    .zionpe-wallet-note{color:#646970;font-size:12px;margin:6px 0 0}
-                </style>
-                <div class="zionpe-wallet-panel" id="zionpe-wallet-panel" data-domain="<?php echo esc_attr( $domain ); ?>">
-                    <div class="zionpe-wallet-row">
-                        <b><?php esc_html_e( 'Store domain', 'zionpe-payments' ); ?></b>
-                        <span><code><?php echo esc_html( $domain ); ?></code></span>
-                    </div>
-                    <div class="zionpe-wallet-row">
-                        <b><?php esc_html_e( 'Verification file', 'zionpe-payments' ); ?></b>
-                        <span id="zionpe-wallet-file"><span class="zionpe-pill wait"><?php esc_html_e( 'Checking…', 'zionpe-payments' ); ?></span></span>
-                    </div>
-                    <div class="zionpe-wallet-row">
-                        <b><?php esc_html_e( 'Registered with Stripe', 'zionpe-payments' ); ?></b>
-                        <span id="zionpe-wallet-registered"><span class="zionpe-pill wait"><?php esc_html_e( 'Checking…', 'zionpe-payments' ); ?></span></span>
-                    </div>
-                    <div class="zionpe-wallet-row">
-                        <b><?php esc_html_e( 'Apple Pay', 'zionpe-payments' ); ?></b>
-                        <span id="zionpe-wallet-applepay"><span class="zionpe-pill wait"><?php esc_html_e( 'Checking…', 'zionpe-payments' ); ?></span></span>
-                    </div>
-                    <div class="zionpe-wallet-row">
-                        <b><?php esc_html_e( 'Google Pay / Link', 'zionpe-payments' ); ?></b>
-                        <span id="zionpe-wallet-other"><span class="zionpe-pill wait"><?php esc_html_e( 'Checking…', 'zionpe-payments' ); ?></span></span>
-                    </div>
-                    <div class="zionpe-wallet-actions">
-                        <button type="button" class="button button-primary" id="zionpe-wallet-activate"><?php esc_html_e( 'Activate Apple Pay', 'zionpe-payments' ); ?></button>
-                        <button type="button" class="button" id="zionpe-wallet-recheck"><?php esc_html_e( 'Re-check', 'zionpe-payments' ); ?></button>
-                        <span id="zionpe-wallet-busy" style="display:none;color:#646970;font-size:12px;"><?php esc_html_e( 'Talking to Stripe…', 'zionpe-payments' ); ?></span>
-                    </div>
-                    <p class="zionpe-wallet-note">
-                        <?php esc_html_e( 'Apple Pay appears at checkout only when all three rows above are green and the shopper is on Safari or iOS with a card in Wallet. Google Pay does not need registration.', 'zionpe-payments' ); ?>
-                    </p>
-                </div>
-                <script>
-                (function($){
-                    var $panel = $('#zionpe-wallet-panel');
-                    if (!$panel.length) { return; }
-                    function pill(state, text){
-                        return '<span class="zionpe-pill ' + state + '">' + text + '</span>';
-                    }
-                    function run(action){
-                        $('#zionpe-wallet-busy').show();
-                        $.post(ajaxurl, {
-                            action: 'zionpe_wallet_status',
-                            mode: action,
-                            nonce: '<?php echo esc_js( wp_create_nonce( 'zionpe_wallet_status' ) ); ?>'
-                        }).done(function(res){
-                            var d = (res && res.data) || {};
-                            $('#zionpe-wallet-file').html(d.fileServed
-                                ? pill('ok', '<?php echo esc_js( __( 'Served', 'zionpe-payments' ) ); ?>')
-                                : pill('bad', '<?php echo esc_js( __( 'Not reachable', 'zionpe-payments' ) ); ?>'));
-                            $('#zionpe-wallet-registered').html(d.registered
-                                ? pill('ok', '<?php echo esc_js( __( 'Registered', 'zionpe-payments' ) ); ?>')
-                                : pill('bad', '<?php echo esc_js( __( 'Not registered', 'zionpe-payments' ) ); ?>'));
-                            var ap = (d.applePay && d.applePay.status) || 'unknown';
-                            $('#zionpe-wallet-applepay').html(
-                                (ap === 'active' ? pill('ok', '<?php echo esc_js( __( 'Ready to use', 'zionpe-payments' ) ); ?>') : pill('bad', '<?php echo esc_js( __( 'Not active', 'zionpe-payments' ) ); ?>'))
-                                + (d.applePay && d.applePay.reason ? ' <span style="color:#8a2424">' + d.applePay.reason + '</span>' : '')
-                            );
-                            var gp = (d.googlePay && d.googlePay.status) || 'unknown';
-                            var lk = (d.link && d.link.status) || 'unknown';
-                            $('#zionpe-wallet-other').html(
-                                (gp === 'active' ? pill('ok','Google Pay ✓') : pill('wait','Google Pay —')) + ' ' +
-                                (lk === 'active' ? pill('ok','Link ✓') : pill('wait','Link —'))
-                            );
-                            if (d.message) { $('#zionpe-wallet-other').append(' <span style="color:#8a2424">' + d.message + '</span>'); }
-                        }).fail(function(){
-                            $('#zionpe-wallet-applepay').html(pill('bad', '<?php echo esc_js( __( 'Could not reach ZionPe', 'zionpe-payments' ) ); ?>'));
-                        }).always(function(){
-                            $('#zionpe-wallet-busy').hide();
-                        });
-                    }
-                    $('#zionpe-wallet-activate').on('click', function(){ run('register'); });
-                    $('#zionpe-wallet-recheck').on('click', function(){ run('status'); });
-                    run('status');
-                })(jQuery);
-                </script>
-            </td>
-        </tr>
-        <?php
-        return ob_get_clean();
-    }
-
-    /**
-     * AJAX: report Apple Pay readiness (and optionally register the domain).
-     */
-    public function ajax_wallet_status() {
-        check_ajax_referer( 'zionpe_wallet_status', 'nonce' );
-        if ( ! current_user_can( 'manage_woocommerce' ) ) {
-            wp_send_json_error( array( 'message' => __( 'Not allowed.', 'zionpe-payments' ) ), 403 );
-        }
-
-        $mode   = isset( $_POST['mode'] ) && 'register' === $_POST['mode'] ? 'register' : 'status';
-        $domain = wp_parse_url( home_url(), PHP_URL_HOST );
-
-        // Can Apple actually read the association file on THIS store? Checking
-        // it here (rather than trusting the plugin is installed) catches
-        // caching plugins, security rules and CDNs that swallow /.well-known/.
-        $file_served = false;
-        $probe       = wp_remote_get(
-            home_url( '/.well-known/apple-developer-merchantid-domain-association' ),
-            array( 'timeout' => 10, 'sslverify' => false )
-        );
-        if ( ! is_wp_error( $probe ) && 200 === (int) wp_remote_retrieve_response_code( $probe ) ) {
-            $file_served = strlen( trim( wp_remote_retrieve_body( $probe ) ) ) > 20;
-        }
-
-        $site_key = $this->get_site_key();
-        if ( empty( $site_key ) ) {
-            wp_send_json_success(
-                array(
-                    'fileServed' => $file_served,
-                    'registered' => false,
-                    'applePay'   => array( 'status' => 'inactive', 'reason' => __( 'Add your ZionPe Site Key first.', 'zionpe-payments' ) ),
-                )
-            );
-        }
-
-        $response = wp_remote_post(
-            rtrim( $this->get_api_url(), '/' ) . '/wp/checkout/wallet-status',
-            array(
-                'timeout' => 20,
-                'headers' => array( 'Content-Type' => 'application/json' ),
-                'body'    => wp_json_encode(
-                    array(
-                        'siteKey' => $site_key,
-                        'domain'  => $domain,
-                        'action'  => $mode,
-                    )
-                ),
-            )
-        );
-
-        if ( is_wp_error( $response ) ) {
-            wp_send_json_success(
-                array(
-                    'fileServed' => $file_served,
-                    'registered' => false,
-                    'applePay'   => array( 'status' => 'unknown', 'reason' => $response->get_error_message() ),
-                )
-            );
-        }
-
-        $data = json_decode( wp_remote_retrieve_body( $response ), true );
-        if ( ! is_array( $data ) || empty( $data['success'] ) ) {
-            wp_send_json_success(
-                array(
-                    'fileServed' => $file_served,
-                    'registered' => false,
-                    'applePay'   => array(
-                        'status' => 'unknown',
-                        'reason' => isset( $data['message'] ) ? $data['message'] : __( 'ZionPe could not read the status.', 'zionpe-payments' ),
-                    ),
-                )
-            );
-        }
-
-        wp_send_json_success(
-            array(
-                'fileServed' => $file_served,
-                'registered' => ! empty( $data['registered'] ),
-                'applePay'   => isset( $data['applePay'] ) ? $data['applePay'] : array( 'status' => 'unknown' ),
-                'googlePay'  => isset( $data['googlePay'] ) ? $data['googlePay'] : array( 'status' => 'unknown' ),
-                'link'       => isset( $data['link'] ) ? $data['link'] : array( 'status' => 'unknown' ),
-            )
-        );
-    }
-
-    /**
-     * Settings field: validate the sortable list before saving.
-     *
-     * @param string $key   Field key.
-     * @param string $value Posted value.
-     * @return string JSON
-     */
-    public function validate_zionpe_methods_field( $key, $value ) {
-        if ( ! class_exists( 'Zionpe_Payment_Methods' ) ) {
-            return '';
-        }
-        $normalized = Zionpe_Payment_Methods::normalize( wp_unslash( $value ) );
-        return wp_json_encode( $normalized );
     }
 
     /**
@@ -980,7 +570,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         // The main gateway carries the one checkout script for every ZionPe row,
         // so it must still load when the merchant has switched the combined
         // gateway off and kept only per-method rows on.
-        if ( 'yes' !== $this->enabled && ! $this->has_enabled_method_gateway() ) {
+        if ( 'yes' !== $this->enabled ) {
             return;
         }
         

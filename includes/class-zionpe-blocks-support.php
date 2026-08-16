@@ -97,29 +97,6 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
     }
 
     /**
-     * Gateway ids of the methods the merchant promoted to their own row.
-     * Only the combined gateway advertises them, so the script registers each
-     * one exactly once.
-     *
-     * @return array
-     */
-    private function sibling_gateway_ids() {
-        if ( 'zionpe' !== $this->gateway_id || ! class_exists( 'Zionpe_Payment_Methods' ) || ! $this->gateway ) {
-            return array();
-        }
-        if ( ! method_exists( $this->gateway, 'method_has_own_gateway' ) ) {
-            return array();
-        }
-        $ids = array();
-        foreach ( $this->gateway->get_enabled_method_ids() as $mid ) {
-            if ( $this->gateway->method_has_own_gateway( $mid ) ) {
-                $ids[] = 'zionpe_' . $mid;
-            }
-        }
-        return $ids;
-    }
-
-    /**
      * Returns an array of key=>value pairs of data made available to the payment methods script
      *
      * @return array
@@ -163,9 +140,6 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
                     ? $this->gateway->get_own_checkout_method_ids()
                     : $this->gateway->get_enabled_method_ids() )
                 : array( 'card' ),
-            // Rows the merchant split out — the script registers one Blocks
-            // payment method per entry.
-            'method_gateways'              => $this->sibling_gateway_ids(),
             'wallets'                      => array(
                 'applePay'  => ( $this->gateway && $this->gateway->is_wallet_enabled( 'apple_pay' ) ) ? 'auto' : 'never',
                 'googlePay' => ( $this->gateway && $this->gateway->is_wallet_enabled( 'google_pay' ) ) ? 'auto' : 'never',

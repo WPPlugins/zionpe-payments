@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.0
+Stable tag: 1.19.1
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.1 =
+* FIXED: ZionPe is one row again in WooCommerce → Settings → Payments. Splitting each method into its own row filled that screen with ZionPe entries — every method is now managed in one place, inside ZionPe Payments → Manage.
+* FIXED: Choosing "Pay by Bank" at checkout could show a card form. If a method your account or currency cannot do made the payment fail to start, we replaced your whole selection with cards; now only the unusable method is dropped and the rest stay.
+* FIXED: A method could appear twice at checkout (e.g. Google Pay as its own option and again inside the card option).
+* IMPROVED: Payment methods at checkout are now clear radio options — pick one and only that one's form opens, so what you select is what you pay with.
 
 = 1.19.0 =
 * NEW: Apple Pay / Google Pay express buttons on the cart and checkout pages — one tap, the wallet fills in the email and delivery address. Off by default; switch it on in ZionPe settings after testing. Your store always prices the order, never the wallet.

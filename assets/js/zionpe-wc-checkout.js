@@ -448,7 +448,15 @@
           : ['card', 'google_pay', 'apple_pay', 'link'];
 
         this.paymentElement = this.elements.create('payment', {
-          layout: 'tabs',
+          layout: {
+            // Radios, not tabs: one row per method, and only the selected
+            // row opens its form. With tabs it was never obvious which
+            // method was actually going to be charged.
+            type: 'accordion',
+            defaultCollapsed: false,
+            radios: true,
+            spacedAccordionItems: false,
+          },
           wallets: {
             applePay: walletCfg.applePay === 'never' ? 'never' : 'auto',
             googlePay: walletCfg.googlePay === 'never' ? 'never' : 'auto',
@@ -760,7 +768,12 @@
           var elements = stripe.elements({ clientSecret: data.clientSecret });
           var redirectWallets = zionpe_wc_params.wallets || {};
           var paymentElement = elements.create('payment', {
-            layout: 'tabs',
+            layout: {
+              type: 'accordion',
+              defaultCollapsed: false,
+              radios: true,
+              spacedAccordionItems: false,
+            },
             wallets: {
               applePay: redirectWallets.applePay === 'never' ? 'never' : 'auto',
               googlePay: redirectWallets.googlePay === 'never' ? 'never' : 'auto',

@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.19.0
+ * Version: 1.19.1
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.19.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.19.1' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1746,11 +1746,6 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-wc-gateway.php';
             }
 
-            // Per-method gateways (Klarna, Pay by Bank, …) — each one is its own
-            // row in WooCommerce → Settings → Payments.
-            if ( file_exists( ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-wc-gateway-method.php' ) ) {
-                require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-wc-gateway-method.php';
-            }
 
             // Apple Pay / Google Pay express buttons on cart + checkout.
             if ( file_exists( ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-express-checkout.php' ) ) {
@@ -1771,20 +1766,12 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 return $gateways;
             }
 
+            // ONE row in WooCommerce → Settings → Payments, always. A row per
+            // method turned that screen into a wall of ZionPe entries and made
+            // it ambiguous which one a shopper had actually picked. Everything
+            // is managed in one place instead: ZionPe Payments → Manage →
+            // Payment methods.
             $gateways[] = 'Zionpe_WC_Gateway';
-
-            // One gateway per method, so each appears as its own row with its
-            // own toggle and its own place in WooCommerce's ordering — the same
-            // shape WooPayments uses. WooCommerce instantiates classes, so the
-            // per-method gateways are handed over as ready instances instead.
-            if ( class_exists( 'Zionpe_WC_Gateway_Method' ) && class_exists( 'Zionpe_Payment_Methods' ) ) {
-                foreach ( array_keys( Zionpe_Payment_Methods::catalogue() ) as $method_id ) {
-                    if ( 'card' === $method_id ) {
-                        continue; // cards stay on the main gateway — wallets ride on them
-                    }
-                    $gateways[] = new Zionpe_WC_Gateway_Method( $method_id );
-                }
-            }
 
             return $gateways;
         }
@@ -1839,22 +1826,6 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 'woocommerce_blocks_payment_method_type_registration',
                 function( $payment_method_registry ) {
                     $payment_method_registry->register( new Zionpe_WC_Gateway_Blocks_Support( 'zionpe' ) );
-
-                    // Every method the merchant gave its own WooCommerce row
-                    // needs its own Blocks type too — the combined gateway stops
-                    // offering those methods, so without this they would simply
-                    // disappear from a Blocks checkout.
-                    if ( class_exists( 'Zionpe_Payment_Methods' ) ) {
-                        foreach ( array_keys( Zionpe_Payment_Methods::catalogue() ) as $method_id ) {
-                            if ( 'card' === $method_id ) {
-                                continue;
-                            }
-                            $settings = get_option( 'woocommerce_zionpe_' . $method_id . '_settings', array() );
-                            if ( is_array( $settings ) && isset( $settings['enabled'] ) && 'yes' === $settings['enabled'] ) {
-                                $payment_method_registry->register( new Zionpe_WC_Gateway_Blocks_Support( 'zionpe_' . $method_id ) );
-                            }
-                        }
-                    }
                 }
             );
         }

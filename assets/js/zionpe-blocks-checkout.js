@@ -369,7 +369,15 @@
                         });
                         
                         const paymentEl = elementsInstance.create('payment', {
-                            layout: 'tabs',
+                            layout: {
+                              // Radios, not tabs: one row per method, and only the selected
+                              // row opens its form. With tabs it was never obvious which
+                              // method was actually going to be charged.
+                              type: 'accordion',
+                              defaultCollapsed: false,
+                              radios: true,
+                              spacedAccordionItems: false,
+                            },
                             // Merchant's own switches + drag order (ZionPe →
                             // Payment methods), not just device support.
                             wallets: zionpeWalletConfig(settings),
@@ -449,7 +457,12 @@
                     });
 
                     const paymentEl = elementsInstance.create('payment', {
-                        layout: 'tabs',
+                        layout: {
+                          type: 'accordion',
+                          defaultCollapsed: false,
+                          radios: true,
+                          spacedAccordionItems: false,
+                        },
                         wallets: zionpeWalletConfig(settings),
                         paymentMethodOrder: zionpeMethodOrder(settings),
                     });
