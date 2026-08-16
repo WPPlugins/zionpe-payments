@@ -44,7 +44,8 @@ class Zionpe_Express_Checkout {
     private function __construct() {
         add_action( 'wp_enqueue_scripts', array( $this, 'enqueue' ) );
 
-        // Buttons: top of the cart totals and above the checkout form.
+        // Buttons: product page (buy this one thing now), cart, and checkout.
+        add_action( 'woocommerce_after_add_to_cart_button', array( $this, 'render_container' ), 5 );
         add_action( 'woocommerce_proceed_to_checkout', array( $this, 'render_container' ), 5 );
         add_action( 'woocommerce_before_checkout_form', array( $this, 'render_container' ), 5 );
 
@@ -92,16 +93,94 @@ class Zionpe_Express_Checkout {
      * @return bool
      */
     private function on_supported_page() {
-        return function_exists( 'is_cart' ) && ( is_cart() || is_checkout() ) && ! is_order_received_page();
+        if ( ! function_exists( 'is_cart' ) ) {
+            return false;
+        }
+        if ( is_order_received_page() ) {
+            return false;
+        }
+        return is_cart() || is_checkout() || is_product();
+    }
+
+    /**
+     * Run a callback against a cart that contains ONLY this product, then put
+     * the shopper's real cart back exactly as it was.
+     *
+     * Buying one item from a product page must not disturb whatever they were
+     * already shopping for — and the totals still have to come from
+     * WooCommerce (shipping, tax, coupons), never from the browser.
+     *
+     * @param int      $product_id   Product id.
+     * @param int      $variation_id Variation id (0 when none).
+     * @param int      $quantity     Quantity.
+     * @param callable $callback     Runs while the sandbox cart is in place.
+     * @return mixed
+     */
+    private function with_product_cart( $product_id, $variation_id, $quantity, $callback ) {
+        $original = WC()->cart->get_cart_contents();
+        $original_totals = WC()->session ? WC()->session->get( 'cart_totals' ) : null;
+
+        try {
+            WC()->cart->empty_cart( false );
+            $added = WC()->cart->add_to_cart(
+                $product_id,
+                max( 1, (int) $quantity ),
+                $variation_id ? (int) $variation_id : 0
+            );
+            if ( ! $added ) {
+                throw new Exception( __( 'This product cannot be bought right now.', 'zionpe-payments' ) );
+            }
+            WC()->cart->calculate_shipping();
+            WC()->cart->calculate_totals();
+
+            return call_user_func( $callback );
+        } finally {
+            // Always restore, including on an exception — a shopper losing
+            // their cart because a wallet sheet failed is unacceptable.
+            WC()->cart->set_cart_contents( $original );
+            if ( null !== $original_totals && WC()->session ) {
+                WC()->session->set( 'cart_totals', $original_totals );
+            }
+            WC()->cart->calculate_totals();
+        }
+    }
+
+    /**
+     * Product context from the request, or null for a normal cart checkout.
+     *
+     * @return array|null
+     */
+    private function product_context() {
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by the caller
+        $product_id = isset( $_POST['product_id'] ) ? absint( $_POST['product_id'] ) : 0;
+        if ( ! $product_id ) {
+            return null;
+        }
+        return array(
+            'product_id'   => $product_id,
+            'variation_id' => isset( $_POST['variation_id'] ) ? absint( $_POST['variation_id'] ) : 0,
+            'quantity'     => isset( $_POST['quantity'] ) ? max( 1, absint( $_POST['quantity'] ) ) : 1,
+        );
+        // phpcs:enable
     }
 
     public function render_container() {
         if ( ! $this->is_enabled() || ! $this->on_supported_page() ) {
             return;
         }
-        echo '<div class="zionpe-express-wrap" style="margin:0 0 18px;">'
+
+        // On a product page the button belongs right under Add to cart, inside
+        // the product form — so we drop an anchor the script mounts into.
+        if ( is_product() && ! is_cart() && ! is_checkout() ) {
+            echo '<div class="zionpe-express-anchor" style="flex-basis:100%;width:100%;margin-top:12px;"></div>';
+            return;
+        }
+
+        echo '<div class="zionpe-express-wrap">'
+            . '<p class="zionpe-express-label">' . esc_html__( 'Express checkout', 'zionpe-payments' ) . '</p>'
             . '<div id="zionpe-express-checkout"></div>'
-            . '<div id="zionpe-express-error" role="alert" style="color:#dc3545;font-size:14px;margin-top:8px;"></div>'
+            . '<div id="zionpe-express-error" role="alert"></div>'
+            . '<div class="zionpe-express-or"><span>' . esc_html__( 'OR', 'zionpe-payments' ) . '</span></div>'
             . '</div>';
     }
 
@@ -151,6 +230,8 @@ class Zionpe_Express_Checkout {
                     'height' => 48,
                 ),
                 'is_checkout'  => is_checkout() ? 'yes' : 'no',
+                'is_product'   => is_product() ? 'yes' : 'no',
+                'product_id'   => is_product() ? get_the_ID() : 0,
                 'i18n'         => array(
                     'express' => __( 'Express checkout', 'zionpe-payments' ),
                     'or'      => __( 'OR', 'zionpe-payments' ),
@@ -165,7 +246,29 @@ class Zionpe_Express_Checkout {
      */
     public function ajax_init() {
         check_ajax_referer( 'zionpe-express', 'nonce' );
-        if ( ! WC()->cart || WC()->cart->is_empty() ) {
+        if ( ! WC()->cart ) {
+            wp_send_json_error( array( 'message' => __( 'Cart unavailable.', 'zionpe-payments' ) ) );
+        }
+
+        $product = $this->product_context();
+        if ( $product ) {
+            $self = $this;
+            try {
+                $snapshot = $this->with_product_cart(
+                    $product['product_id'],
+                    $product['variation_id'],
+                    $product['quantity'],
+                    function () use ( $self ) {
+                        return $self->cart_snapshot();
+                    }
+                );
+                wp_send_json_success( $snapshot );
+            } catch ( Exception $e ) {
+                wp_send_json_error( array( 'message' => $e->getMessage() ) );
+            }
+        }
+
+        if ( WC()->cart->is_empty() ) {
             wp_send_json_error( array( 'message' => __( 'Your cart is empty.', 'zionpe-payments' ) ) );
         }
         WC()->cart->calculate_totals();
@@ -178,7 +281,29 @@ class Zionpe_Express_Checkout {
      */
     public function ajax_shipping() {
         check_ajax_referer( 'zionpe-express', 'nonce' );
-        if ( ! WC()->cart || WC()->cart->is_empty() ) {
+        if ( ! WC()->cart ) {
+            wp_send_json_error( array( 'message' => __( 'Cart unavailable.', 'zionpe-payments' ) ) );
+        }
+
+        $product = $this->product_context();
+        if ( $product ) {
+            $self = $this;
+            try {
+                $snapshot = $this->with_product_cart(
+                    $product['product_id'],
+                    $product['variation_id'],
+                    $product['quantity'],
+                    function () use ( $self ) {
+                        return $self->quote_shipping_for_current_cart();
+                    }
+                );
+                wp_send_json_success( $snapshot );
+            } catch ( Exception $e ) {
+                wp_send_json_error( array( 'message' => $e->getMessage() ) );
+            }
+        }
+
+        if ( WC()->cart->is_empty() ) {
             wp_send_json_error( array( 'message' => __( 'Your cart is empty.', 'zionpe-payments' ) ) );
         }
 
@@ -200,13 +325,23 @@ class Zionpe_Express_Checkout {
             WC()->customer->save();
         }
 
+        wp_send_json_success( $this->quote_shipping_for_current_cart( $rate_id ) );
+    }
+
+    /**
+     * Re-quote the cart as it stands and return the wallet-sheet snapshot.
+     *
+     * @param string $rate_id Shipping rate the shopper picked, if any.
+     * @return array
+     */
+    public function quote_shipping_for_current_cart( $rate_id = '' ) {
         WC()->cart->calculate_shipping();
         WC()->cart->calculate_totals();
 
         $rates = $this->available_shipping_rates();
 
         // Honour the rate the shopper chose in the sheet; otherwise keep the
-        // cheapest so the displayed total is never lower than what we charge.
+        // first so the displayed total is never lower than what we charge.
         if ( $rate_id && isset( $rates[ $rate_id ] ) ) {
             WC()->session->set( 'chosen_shipping_methods', array( $rate_id ) );
         } elseif ( ! empty( $rates ) ) {
@@ -216,10 +351,10 @@ class Zionpe_Express_Checkout {
 
         WC()->cart->calculate_totals();
 
-        $snapshot                   = $this->cart_snapshot();
-        $snapshot['shippingRates']  = array_values( $rates );
-        $snapshot['needsShipping']  = WC()->cart->needs_shipping();
-        wp_send_json_success( $snapshot );
+        $snapshot                  = $this->cart_snapshot();
+        $snapshot['shippingRates'] = array_values( $rates );
+        $snapshot['needsShipping'] = WC()->cart->needs_shipping();
+        return $snapshot;
     }
 
     /**
@@ -253,6 +388,31 @@ class Zionpe_Express_Checkout {
         if ( $rate_id ) {
             WC()->session->set( 'chosen_shipping_methods', array( $rate_id ) );
         }
+
+        // Buying straight from a product page: price and build the order from a
+        // cart holding only that product, then hand the shopper's real cart back.
+        $product = $this->product_context();
+        if ( $product ) {
+            $self = $this;
+            try {
+                $result = $this->with_product_cart(
+                    $product['product_id'],
+                    $product['variation_id'],
+                    $product['quantity'],
+                    function () use ( $self, $address, $rate_id ) {
+                        return $self->build_order_from_current_cart( $address, $rate_id );
+                    }
+                );
+                wp_send_json_success( $result );
+            } catch ( Exception $e ) {
+                wp_send_json_error( array( 'message' => $e->getMessage() ) );
+            }
+        }
+
+        if ( WC()->cart->is_empty() ) {
+            wp_send_json_error( array( 'message' => __( 'Your cart is empty.', 'zionpe-payments' ) ) );
+        }
+
         WC()->cart->calculate_shipping();
         WC()->cart->calculate_totals();
 
@@ -270,74 +430,89 @@ class Zionpe_Express_Checkout {
         );
 
         try {
-            $order = wc_create_order( array( 'customer_id' => get_current_user_id() ) );
-
-            foreach ( WC()->cart->get_cart() as $cart_item ) {
-                $order->add_product(
-                    $cart_item['data'],
-                    $cart_item['quantity'],
-                    array(
-                        'subtotal' => $cart_item['line_subtotal'],
-                        'total'    => $cart_item['line_total'],
-                    )
-                );
-            }
-
-            $order->set_address( $address, 'billing' );
-            $order->set_address( $address, 'shipping' );
-            $order->set_payment_method( 'zionpe' );
-            $order->set_payment_method_title( __( 'ZionPe (Apple Pay / Google Pay)', 'zionpe-payments' ) );
-
-            // Shipping, fees, coupons and taxes exactly as the cart has them.
-            if ( WC()->cart->needs_shipping() ) {
-                $packages = WC()->shipping()->get_packages();
-                $chosen   = WC()->session->get( 'chosen_shipping_methods', array() );
-                foreach ( $packages as $index => $package ) {
-                    $chosen_id = isset( $chosen[ $index ] ) ? $chosen[ $index ] : '';
-                    if ( $chosen_id && isset( $package['rates'][ $chosen_id ] ) ) {
-                        $item = new WC_Order_Item_Shipping();
-                        $item->set_shipping_rate( $package['rates'][ $chosen_id ] );
-                        $order->add_item( $item );
-                    }
-                }
-            }
-            foreach ( WC()->cart->get_coupons() as $code => $coupon ) {
-                $order->apply_coupon( $code );
-            }
-            foreach ( WC()->cart->get_fees() as $fee ) {
-                $item = new WC_Order_Item_Fee();
-                $item->set_name( $fee->name );
-                $item->set_amount( $fee->amount );
-                $item->set_total( $fee->total );
-                $item->set_tax_class( $fee->tax_class );
-                $order->add_item( $item );
-            }
-
-            $order->calculate_taxes();
-            $order->calculate_totals( false );
-            $order->update_meta_data( '_zionpe_express_checkout', 'yes' );
-            $order->set_created_via( 'zionpe_express' );
-            $order->save();
-
-            // WooCommerce clears the cart on the order-received page only for
-            // the order it knows is awaiting payment.
-            if ( WC()->session ) {
-                WC()->session->set( 'order_awaiting_payment', $order->get_id() );
-            }
-
-            wp_send_json_success(
-                array(
-                    'orderId'  => $order->get_id(),
-                    'orderKey' => $order->get_order_key(),
-                    // The only amount the browser may charge.
-                    'total'    => (float) $order->get_total(),
-                    'currency' => $order->get_currency(),
-                    'returnUrl' => $order->get_checkout_order_received_url(),
-                )
-            );
+            wp_send_json_success( $this->build_order_from_current_cart( $address, $rate_id ) );
         } catch ( Exception $e ) {
             wp_send_json_error( array( 'message' => $e->getMessage() ) );
         }
+    }
+
+    /**
+     * Create the WooCommerce order from whatever the cart holds right now.
+     * WooCommerce prices it; the returned total is the only amount the browser
+     * is allowed to charge.
+     *
+     * @param array  $address Billing/shipping address from the wallet.
+     * @param string $rate_id Chosen shipping rate id.
+     * @return array
+     */
+    public function build_order_from_current_cart( $address, $rate_id = '' ) {
+        if ( $rate_id ) {
+            WC()->session->set( 'chosen_shipping_methods', array( $rate_id ) );
+        }
+        WC()->cart->calculate_shipping();
+        WC()->cart->calculate_totals();
+
+        $order = wc_create_order( array( 'customer_id' => get_current_user_id() ) );
+
+        foreach ( WC()->cart->get_cart() as $cart_item ) {
+            $order->add_product(
+                $cart_item['data'],
+                $cart_item['quantity'],
+                array(
+                    'subtotal' => $cart_item['line_subtotal'],
+                    'total'    => $cart_item['line_total'],
+                )
+            );
+        }
+
+        $order->set_address( $address, 'billing' );
+        $order->set_address( $address, 'shipping' );
+        $order->set_payment_method( 'zionpe' );
+        $order->set_payment_method_title( __( 'ZionPe (Apple Pay / Google Pay)', 'zionpe-payments' ) );
+
+        if ( WC()->cart->needs_shipping() ) {
+            $packages = WC()->shipping()->get_packages();
+            $chosen   = WC()->session->get( 'chosen_shipping_methods', array() );
+            foreach ( $packages as $index => $package ) {
+                $chosen_id = isset( $chosen[ $index ] ) ? $chosen[ $index ] : '';
+                if ( $chosen_id && isset( $package['rates'][ $chosen_id ] ) ) {
+                    $item = new WC_Order_Item_Shipping();
+                    $item->set_shipping_rate( $package['rates'][ $chosen_id ] );
+                    $order->add_item( $item );
+                }
+            }
+        }
+        foreach ( WC()->cart->get_coupons() as $code => $coupon ) {
+            $order->apply_coupon( $code );
+        }
+        foreach ( WC()->cart->get_fees() as $fee ) {
+            $item = new WC_Order_Item_Fee();
+            $item->set_name( $fee->name );
+            $item->set_amount( $fee->amount );
+            $item->set_total( $fee->total );
+            $item->set_tax_class( $fee->tax_class );
+            $order->add_item( $item );
+        }
+
+        $order->calculate_taxes();
+        $order->calculate_totals( false );
+        $order->update_meta_data( '_zionpe_express_checkout', 'yes' );
+        $order->set_created_via( 'zionpe_express' );
+        $order->save();
+
+        // WooCommerce clears the cart on the order-received page only for the
+        // order it knows is awaiting payment.
+        if ( WC()->session ) {
+            WC()->session->set( 'order_awaiting_payment', $order->get_id() );
+        }
+
+        return array(
+            'orderId'   => $order->get_id(),
+            'orderKey'  => $order->get_order_key(),
+            'total'     => (float) $order->get_total(),
+            'currency'  => $order->get_currency(),
+            'returnUrl' => $order->get_checkout_order_received_url(),
+        );
     }
 
     /**

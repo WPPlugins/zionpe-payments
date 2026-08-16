@@ -126,8 +126,11 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
         }
 
         return array(
-            'title'        => $this->get_setting( 'title', __( 'Credit/Debit Card', 'zionpe-payments' ) ),
-            'description'  => $this->get_setting( 'description', __( 'Pay securely using your credit or debit card.', 'zionpe-payments' ) ),
+            // get_title() is the RESOLVED heading (it describes the group when
+            // several methods are on). Reading the raw setting here is why a
+            // Blocks checkout still said "Credit/Debit Card" above Google Pay.
+            'title'        => $this->gateway ? $this->gateway->get_title() : $this->get_setting( 'title', __( 'ZionPe Payments', 'zionpe-payments' ) ),
+            'description'  => $this->gateway ? $this->gateway->get_description() : $this->get_setting( 'description', '' ),
             'supports'     => array_filter( $this->gateway ? $this->gateway->supports : array(), array( $this->gateway, 'supports' ) ),
             'api_base_url' => $api_url,
             'site_key'     => $site_key,

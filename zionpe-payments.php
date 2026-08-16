@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.19.4
+ * Version: 1.19.5
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.19.4' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.19.5' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -45,6 +45,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         const OPTION_GROUP = 'zionpe_payments';
         const OPTION_API_BASE_URL = 'zionpe_api_base_url';
         const OPTION_API_KEY = 'zionpe_api_key';
+        const OPTION_SITE_SECRET = 'zionpe_site_secret';
         const OPTION_WC_ENABLED = 'zionpe_wc_enabled';
         const OPTION_RETURN_URL = 'zionpe_return_url';
         const OPTION_SUCCESS_MESSAGE = 'zionpe_success_message';
@@ -66,6 +67,14 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             // Admin hooks
             add_action( 'admin_menu', array( $this, 'register_settings_page' ) );
             add_action( 'admin_init', array( $this, 'register_settings' ) );
+            // Credentials saved on either screen land on both.
+            add_action( 'update_option_' . self::OPTION_API_KEY, array( $this, 'mirror_credentials_to_gateway' ), 10, 0 );
+            add_action( 'update_option_' . self::OPTION_SITE_SECRET, array( $this, 'mirror_credentials_to_gateway' ), 10, 0 );
+            add_action( 'update_option_' . self::OPTION_API_BASE_URL, array( $this, 'mirror_credentials_to_gateway' ), 10, 0 );
+            // After WordPress finishes updating this plugin, land the merchant
+            // back here with a real confirmation instead of a stale banner.
+            add_action( 'upgrader_process_complete', array( $this, 'flag_self_update' ), 10, 2 );
+            add_action( 'admin_init', array( $this, 'maybe_redirect_after_update' ) );
             add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_scripts' ) );
             add_action( 'wp_ajax_zionpe_verify_connection', array( $this, 'ajax_verify_connection' ) );
             
@@ -148,6 +157,12 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             ));
 
             register_setting( self::OPTION_GROUP, self::OPTION_API_KEY, array(
+                'type' => 'string',
+                'sanitize_callback' => 'sanitize_text_field',
+                'default' => '',
+            ));
+
+            register_setting( self::OPTION_GROUP, self::OPTION_SITE_SECRET, array(
                 'type' => 'string',
                 'sanitize_callback' => 'sanitize_text_field',
                 'default' => '',
@@ -1227,8 +1242,25 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 return;
             }
 
-            $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
+            // Credentials live in two places a merchant might have used: this
+            // page and the WooCommerce gateway. Whichever they filled in, both
+            // screens show the same values and both keep working.
+            $gateway_settings = get_option( 'woocommerce_zionpe_settings', array() );
+            if ( ! is_array( $gateway_settings ) ) {
+                $gateway_settings = array();
+            }
+            $api_base_url = get_option( self::OPTION_API_BASE_URL, '' );
+            if ( empty( $api_base_url ) ) {
+                $api_base_url = ! empty( $gateway_settings['api_base_url'] ) ? $gateway_settings['api_base_url'] : 'https://zionpe.com/api';
+            }
             $api_key = get_option( self::OPTION_API_KEY, '' );
+            if ( empty( $api_key ) && ! empty( $gateway_settings['site_key'] ) ) {
+                $api_key = $gateway_settings['site_key'];
+            }
+            $site_secret = get_option( self::OPTION_SITE_SECRET, '' );
+            if ( empty( $site_secret ) && ! empty( $gateway_settings['site_secret'] ) ) {
+                $site_secret = $gateway_settings['site_secret'];
+            }
             $wc_enabled = get_option( self::OPTION_WC_ENABLED, 'yes' );
             $return_url = get_option( self::OPTION_RETURN_URL, '' );
             $success_message = get_option( self::OPTION_SUCCESS_MESSAGE, 'Thank you for your payment! Your transaction has been completed successfully.' );
@@ -1256,6 +1288,25 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                         </div>
                     </div>
                 </div>
+
+                <?php
+                // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only
+                $zionpe_updated = isset( $_GET['zionpe_updated'] ) ? sanitize_text_field( wp_unslash( $_GET['zionpe_updated'] ) ) : '';
+                if ( $zionpe_updated ) :
+                    ?>
+                    <div class="notice notice-success" style="margin:12px 0;">
+                        <p>
+                            <strong><?php esc_html_e( 'ZionPe Payments updated.', 'zionpe-payments' ); ?></strong>
+                            <?php
+                            printf(
+                                /* translators: %s: version number */
+                                esc_html__( 'You are now running version %s.', 'zionpe-payments' ),
+                                esc_html( ZIONPE_PAYMENTS_VERSION )
+                            );
+                            ?>
+                        </p>
+                    </div>
+                <?php endif; ?>
 
                 <!-- Update Available Alert (hidden by default) -->
                 <div id="zionpe-update-alert" class="zionpe-update-alert" style="display: none;">
@@ -1340,6 +1391,17 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                                         <?php esc_html_e( 'Verify Connection', 'zionpe-payments' ); ?>
                                     </button>
                                     <p class="description"><?php esc_html_e( 'Get your Site Key from your ZionPe dashboard → WP Plugin page.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    <label for="zionpe_site_secret"><?php esc_html_e( 'ZionPe Site Secret', 'zionpe-payments' ); ?></label>
+                                </th>
+                                <td>
+                                    <input name="<?php echo esc_attr( self::OPTION_SITE_SECRET ); ?>" type="password" id="zionpe_site_secret" value="<?php echo esc_attr( $site_secret ); ?>" class="regular-text" autocomplete="new-password" />
+                                    <p class="description">
+                                        <?php esc_html_e( 'Required for refunds. Saving it here also fills it in on the WooCommerce gateway — and the other way round.', 'zionpe-payments' ); ?>
+                                    </p>
                                 </td>
                             </tr>
                         </table>
@@ -1603,6 +1665,87 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 </div>
             </div>
             <?php
+        }
+
+        /**
+         * Push credentials saved on this page into the WooCommerce gateway, so
+         * a merchant only ever has to type them once — in either place.
+         */
+        public function mirror_credentials_to_gateway() {
+            $settings = get_option( 'woocommerce_zionpe_settings', array() );
+            if ( ! is_array( $settings ) ) {
+                $settings = array();
+            }
+
+            $key    = get_option( self::OPTION_API_KEY, '' );
+            $secret = get_option( self::OPTION_SITE_SECRET, '' );
+            $base   = get_option( self::OPTION_API_BASE_URL, '' );
+
+            $changed = false;
+            if ( '' !== $key && ( ! isset( $settings['site_key'] ) || $settings['site_key'] !== $key ) ) {
+                $settings['site_key'] = $key;
+                $changed              = true;
+            }
+            if ( '' !== $secret && ( ! isset( $settings['site_secret'] ) || $settings['site_secret'] !== $secret ) ) {
+                $settings['site_secret'] = $secret;
+                $changed                 = true;
+            }
+            if ( '' !== $base && ( ! isset( $settings['api_base_url'] ) || $settings['api_base_url'] !== $base ) ) {
+                $settings['api_base_url'] = $base;
+                $changed                  = true;
+            }
+
+            if ( $changed ) {
+                update_option( 'woocommerce_zionpe_settings', $settings );
+            }
+        }
+
+        /**
+         * Remember that WordPress just updated THIS plugin.
+         *
+         * @param WP_Upgrader $upgrader Upgrader instance.
+         * @param array       $data     Upgrade data.
+         */
+        public function flag_self_update( $upgrader, $data ) {
+            if ( ! is_array( $data ) || empty( $data['type'] ) || 'plugin' !== $data['type'] ) {
+                return;
+            }
+            $ours    = plugin_basename( __FILE__ );
+            $plugins = isset( $data['plugins'] ) ? (array) $data['plugins'] : array();
+            if ( isset( $data['plugin'] ) ) {
+                $plugins[] = $data['plugin'];
+            }
+            if ( ! in_array( $ours, $plugins, true ) ) {
+                return;
+            }
+
+            // The cached "a new version exists" answer is now stale — it is what
+            // kept the update banner up after a successful update.
+            delete_transient( 'zionpe_update_check' );
+            delete_site_transient( 'update_plugins' );
+            set_transient( 'zionpe_just_updated', ZIONPE_PAYMENTS_VERSION, 5 * MINUTE_IN_SECONDS );
+        }
+
+        /**
+         * Land the merchant on the ZionPe page after the update finishes.
+         */
+        public function maybe_redirect_after_update() {
+            if ( wp_doing_ajax() || ! is_admin() || ! current_user_can( 'manage_options' ) ) {
+                return;
+            }
+            $version = get_transient( 'zionpe_just_updated' );
+            if ( ! $version ) {
+                return;
+            }
+            // Only bounce from the plugins/updates screens — never interrupt
+            // someone in the middle of another task.
+            $screen = isset( $GLOBALS['pagenow'] ) ? $GLOBALS['pagenow'] : '';
+            if ( ! in_array( $screen, array( 'plugins.php', 'update.php', 'update-core.php' ), true ) ) {
+                return;
+            }
+            delete_transient( 'zionpe_just_updated' );
+            wp_safe_redirect( admin_url( 'admin.php?page=zionpe-payments&zionpe_updated=' . rawurlencode( $version ) ) );
+            exit;
         }
 
         /**

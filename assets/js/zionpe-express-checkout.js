@@ -28,8 +28,26 @@
     return P.ajax_url.replace('%%endpoint%%', name);
   }
 
+  /**
+   * On a product page the wallet buys THAT product, so every call carries it.
+   * The quantity is read live from the add-to-cart form.
+   */
+  function productContext() {
+    if (P.is_product !== 'yes' || !P.product_id) {
+      return {};
+    }
+    var $form = $('form.cart').first();
+    var qty = parseInt($form.find('input.qty').val(), 10);
+    var variation = parseInt($form.find('input[name="variation_id"]').val(), 10);
+    return {
+      product_id: P.product_id,
+      quantity: qty > 0 ? qty : 1,
+      variation_id: variation > 0 ? variation : 0,
+    };
+  }
+
   function post(name, data) {
-    return $.post(endpoint(name), $.extend({ nonce: P.nonce }, data || {}));
+    return $.post(endpoint(name), $.extend({ nonce: P.nonce }, productContext(), data || {}));
   }
 
   function showError(message) {
@@ -64,6 +82,7 @@
       // checkout's field column pushed it next to "Contact information" and
       // broke the page — it belongs above the whole form, in its own band.
       var anchors = [
+        '.zionpe-express-anchor',           // product page (rendered by PHP)
         '.wp-block-woocommerce-checkout',   // Checkout block (whole thing)
         '.wc-block-checkout',
         'form.woocommerce-checkout',        // classic checkout
@@ -72,12 +91,15 @@
         'form.woocommerce-cart-form',
       ];
 
+      var onProduct = P.is_product === 'yes';
       var markup =
-        '<div class="zionpe-express-wrap">' +
-          '<p class="zionpe-express-label">' + (P.i18n && P.i18n.express ? P.i18n.express : 'Express checkout') + '</p>' +
+        '<div class="zionpe-express-wrap' + (onProduct ? ' is-product' : '') + '">' +
+          (onProduct ? '' : '<p class="zionpe-express-label">' + (P.i18n && P.i18n.express ? P.i18n.express : 'Express checkout') + '</p>') +
           '<div id="zionpe-express-checkout"></div>' +
           '<div id="zionpe-express-error" role="alert"></div>' +
-          '<div class="zionpe-express-or"><span>' + (P.i18n && P.i18n.or ? P.i18n.or : 'OR') + '</span></div>' +
+          // The "OR" rule separates the button from the form it replaces —
+          // on a product page there is no form below it to separate from.
+          (onProduct ? '' : '<div class="zionpe-express-or"><span>' + (P.i18n && P.i18n.or ? P.i18n.or : 'OR') + '</span></div>') +
         '</div>';
 
       for (var i = 0; i < anchors.length; i++) {
@@ -108,6 +130,20 @@
           }
         }, 500);
         return;
+      }
+
+      if (P.is_product === 'yes') {
+        $(document).on('change.zionpeexpress', 'form.cart input.qty, form.cart input[name="variation_id"]', function () {
+          clearTimeout(self._reprice);
+          self._reprice = setTimeout(function () {
+            post('zionpe_express_init').done(function (res) {
+              if (res && res.success && res.data && self.elements) {
+                self.snapshot = res.data;
+                self.elements.update({ amount: Math.max(res.data.total, 50) });
+              }
+            });
+          }, 400);
+        });
       }
 
       post('zionpe_express_init')

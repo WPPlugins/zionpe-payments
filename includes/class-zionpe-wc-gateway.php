@@ -214,6 +214,20 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
         // Re-read fresh values — the parent just persisted them.
         $this->init_settings();
+
+        // Credentials typed here also fill in the ZionPe settings page. A
+        // merchant should never have to enter the same key twice, and support
+        // should never have to ask "which screen did you put it on?".
+        $mirror = array(
+            'zionpe_api_key'      => $this->get_option( 'site_key', '' ),
+            'zionpe_site_secret'  => $this->get_option( 'site_secret', '' ),
+            'zionpe_api_base_url' => $this->get_option( 'api_base_url', '' ),
+        );
+        foreach ( $mirror as $option_name => $value ) {
+            if ( '' !== trim( (string) $value ) && get_option( $option_name, '' ) !== $value ) {
+                update_option( $option_name, $value );
+            }
+        }
         $site_key = $this->get_site_key();
         $secret   = trim( (string) $this->get_site_secret() );
 

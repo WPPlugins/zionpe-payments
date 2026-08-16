@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.4
+Stable tag: 1.19.5
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.5 =
+* NEW: Express Apple Pay / Google Pay button on product pages — buy one item without going through the cart. The order is created in WooCommerce and appears in your ZionPe dashboard exactly like any other order, and the shopper's existing cart is left untouched.
+* NEW: Site Secret can now be entered on the ZionPe settings page too. Credentials saved on either screen appear on both — enter them once, wherever you are.
+* FIXED: After updating the plugin the old "new version available" banner stayed up. You now land back on the ZionPe page with a clear "updated" confirmation.
+* FIXED: Blocks checkout still showed "Credit/Debit Card" as the heading above Google Pay — it now reads ZionPe Payments, like the classic checkout.
 
 = 1.19.4 =
 * FIXED: The Apple Pay / Google Pay express button was landing inside the checkout's address column and breaking the layout. It now sits in its own full-width band above the form, with an "OR" divider, and disappears entirely when the shopper's device has no wallet.
