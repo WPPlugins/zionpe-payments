@@ -80,6 +80,13 @@ class Zionpe_Payment_Methods {
                 'stripe_type' => 'pay_by_bank',
                 'default'     => 'yes',
             ),
+            'customer_balance' => array(
+                'label'       => __( 'Bank Transfer', 'zionpe-payments' ),
+                'description' => __( 'Customer pushes the money from their own bank. Settles in days, not seconds.', 'zionpe-payments' ),
+                'stripe_type' => 'customer_balance',
+                'default'     => 'no',
+                'supported'   => false,
+            ),
             'klarna' => array(
                 'label'       => __( 'Klarna', 'zionpe-payments' ),
                 'description' => __( 'Pay later and instalments.', 'zionpe-payments' ),
@@ -281,6 +288,7 @@ class Zionpe_Payment_Methods {
                     '<rect x="0.5" y="0.5" width="39" height="27" rx="4" fill="#00d66f" stroke="#00c063"/>' .
                     '<text x="20" y="18" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-size="10" font-weight="700" fill="#011e0f">link</text></svg>';
 
+            case 'customer_balance':
             case 'pay_by_bank':
                 return '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="28" viewBox="0 0 40 28">' . $frame .
                     '<path d="M20 7l9 4.5v1.5H11v-1.5L20 7z" fill="#1a1f36"/>' .

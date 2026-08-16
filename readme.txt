@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.7
+Stable tag: 1.19.8
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,10 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.8 =
+* IMPROVED: The Pay by Bank row now names the rail your account actually uses — "Pay by Bank (UK open banking)", "ACH Direct Debit" or "Pre-authorized debit (ACSS)" — so it is clear what you are switching on.
+* NEW: Bank Transfer is listed as "Coming soon". It is a push payment that settles in days rather than seconds, so it needs order-status handling we have not shipped yet.
 
 = 1.19.7 =
 * FIXED: Apple Pay / Google Pay express payments failed at the final step with "Payment details were collected through Stripe Elements using automatic payment methods and cannot be confirmed...". The express button and the payment were configured two different ways; they now match.

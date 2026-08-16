@@ -698,6 +698,11 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                                 $(this).remove();
                                 return;
                             }
+                            // "Pay by Bank" is a different rail per country —
+                            // say which one this account actually uses.
+                            if (info.label) {
+                                $list.find('li[data-method="' + id + '"] .zionpe-method-text > span').first().text(info.label);
+                            }
                             if (info.available) {
                                 $(this).attr('class', 'zionpe-pill ok zionpe-avail').text('<?php echo esc_js( __( 'Active on your ZionPe account', 'zionpe-payments' ) ); ?>');
                                 $reason.text('');
