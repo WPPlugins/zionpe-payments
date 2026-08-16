@@ -60,6 +60,17 @@
     }
   }
 
+  /** Release an order the wallet did not end up paying for. */
+  function abandonOrder(order) {
+    if (!order || !order.orderId) {
+      return;
+    }
+    post('zionpe_express_abandon', {
+      order_id: order.orderId,
+      order_key: order.orderKey,
+    });
+  }
+
   var Express = {
     stripe: null,
     elements: null,
@@ -365,7 +376,13 @@
               customerName: (payer.first_name + ' ' + payer.last_name).trim(),
               orderId: order.orderId,
               orderKey: order.orderKey,
-              paymentMethodTypes: ['card'],
+              // No explicit payment_method_types here ON PURPOSE. The Express
+              // Element runs in automatic-payment-methods mode, and Stripe
+              // refuses to confirm details collected that way against an
+              // intent created with explicit types ("...cannot be confirmed
+              // through the API configured with payment_method_types").
+              // Omitting them makes the server create the intent with
+              // automatic_payment_methods — the matching half.
               metadata: {
                 customer_name: (payer.first_name + ' ' + payer.last_name).trim(),
                 customer_phone: payer.phone,
@@ -379,6 +396,7 @@
             .done(function (intent) {
               if (!intent || !intent.success || !intent.clientSecret) {
                 showError((intent && intent.message) || 'Could not start the payment.');
+                abandonOrder(order);
                 event.paymentFailed({ reason: 'fail' });
                 return;
               }
@@ -410,6 +428,7 @@
                 .then(function (result) {
                   if (result.error) {
                     showError(result.error.message);
+                    abandonOrder(order);
                     event.paymentFailed({ reason: 'fail' });
                     return;
                   }
@@ -444,6 +463,7 @@
             })
             .fail(function () {
               showError('Could not reach ZionPe to start the payment.');
+              abandonOrder(order);
               event.paymentFailed({ reason: 'fail' });
             });
         })

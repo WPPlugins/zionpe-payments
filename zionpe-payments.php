@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.19.6
+ * Version: 1.19.7
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.19.6' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.19.7' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -75,6 +75,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             // back here with a real confirmation instead of a stale banner.
             add_action( 'upgrader_process_complete', array( $this, 'flag_self_update' ), 10, 2 );
             add_action( 'admin_init', array( $this, 'maybe_redirect_after_update' ) );
+            add_filter( 'update_plugin_complete_actions', array( $this, 'update_complete_actions' ), 10, 2 );
             add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_scripts' ) );
             add_action( 'wp_ajax_zionpe_verify_connection', array( $this, 'ajax_verify_connection' ) );
             
@@ -1727,6 +1728,33 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         }
 
         /**
+         * Replace the links WordPress shows after updating THIS plugin, and send
+         * the merchant to the ZionPe page rather than leaving them on a bare
+         * "Plugin updated successfully" screen.
+         *
+         * @param string[] $actions Action links.
+         * @param string   $plugin  Plugin file that was updated.
+         * @return string[]
+         */
+        public function update_complete_actions( $actions, $plugin ) {
+            if ( plugin_basename( __FILE__ ) !== $plugin ) {
+                return $actions;
+            }
+
+            $url = admin_url( 'admin.php?page=zionpe-payments&zionpe_updated=' . rawurlencode( ZIONPE_PAYMENTS_VERSION ) );
+
+            // Give them a moment to read "updated successfully", then go.
+            echo '<script>setTimeout(function(){ window.location.href = ' . wp_json_encode( $url ) . '; }, 1200);</script>';
+
+            return array(
+                'zionpe_settings' => '<a href="' . esc_url( $url ) . '" class="button button-primary">' .
+                    esc_html__( 'Go to ZionPe Payments', 'zionpe-payments' ) . '</a>',
+                'plugins_page'    => '<a href="' . esc_url( admin_url( 'plugins.php' ) ) . '">' .
+                    esc_html__( 'Return to Plugins page', 'zionpe-payments' ) . '</a>',
+            );
+        }
+
+        /**
          * Land the merchant on the ZionPe page after the update finishes.
          */
         public function maybe_redirect_after_update() {
@@ -1740,7 +1768,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             // Only bounce from the plugins/updates screens — never interrupt
             // someone in the middle of another task.
             $screen = isset( $GLOBALS['pagenow'] ) ? $GLOBALS['pagenow'] : '';
-            if ( ! in_array( $screen, array( 'plugins.php', 'update.php', 'update-core.php' ), true ) ) {
+            if ( 'plugins.php' !== $screen ) {
                 return;
             }
             delete_transient( 'zionpe_just_updated' );

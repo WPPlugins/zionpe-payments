@@ -58,6 +58,8 @@ class Zionpe_Express_Checkout {
         add_action( 'wc_ajax_nopriv_zionpe_express_create_order', array( $this, 'ajax_create_order' ) );
         add_action( 'wc_ajax_zionpe_express_complete', array( $this, 'ajax_complete' ) );
         add_action( 'wc_ajax_nopriv_zionpe_express_complete', array( $this, 'ajax_complete' ) );
+        add_action( 'wc_ajax_zionpe_express_abandon', array( $this, 'ajax_abandon' ) );
+        add_action( 'wc_ajax_nopriv_zionpe_express_abandon', array( $this, 'ajax_abandon' ) );
     }
 
     /**
@@ -410,7 +412,13 @@ class Zionpe_Express_Checkout {
      */
     public function ajax_create_order() {
         check_ajax_referer( 'zionpe-express', 'nonce' );
-        if ( ! WC()->cart || WC()->cart->is_empty() ) {
+        if ( ! WC()->cart ) {
+            wp_send_json_error( array( 'message' => __( 'Cart unavailable.', 'zionpe-payments' ) ) );
+        }
+        // Buying from a product page legitimately starts with an EMPTY cart —
+        // the empty-cart guard here is what made "Your cart is empty" the
+        // answer to every product-page wallet payment.
+        if ( ! $this->product_context() && WC()->cart->is_empty() ) {
             wp_send_json_error( array( 'message' => __( 'Your cart is empty.', 'zionpe-payments' ) ) );
         }
 
@@ -595,6 +603,35 @@ class Zionpe_Express_Checkout {
         }
 
         wp_send_json_success( array( 'redirect' => $order->get_checkout_order_received_url() ) );
+    }
+
+    /**
+     * The wallet did not pay after all: release the order we created for it.
+     *
+     * Express creates the order BEFORE charging (that is how WooCommerce prices
+     * it), so an abandoned or declined wallet used to leave a pending order
+     * behind — inflating "pending payments" and looking like lost money.
+     */
+    public function ajax_abandon() {
+        check_ajax_referer( 'zionpe-express', 'nonce' );
+
+        $order_id = isset( $_POST['order_id'] ) ? absint( $_POST['order_id'] ) : 0;
+        $key      = isset( $_POST['order_key'] ) ? sanitize_text_field( wp_unslash( $_POST['order_key'] ) ) : '';
+        $order    = $order_id ? wc_get_order( $order_id ) : null;
+
+        if ( ! $order || ! $key || ! hash_equals( $order->get_order_key(), $key ) ) {
+            wp_send_json_error( array( 'message' => __( 'Order not found.', 'zionpe-payments' ) ) );
+        }
+        // Never touch an order that actually got paid.
+        if ( $order->is_paid() || 'yes' !== $order->get_meta( '_zionpe_express_checkout' ) ) {
+            wp_send_json_success( array( 'skipped' => true ) );
+        }
+
+        $order->update_status(
+            'failed',
+            __( 'ZionPe express payment was not completed (wallet cancelled or declined).', 'zionpe-payments' )
+        );
+        wp_send_json_success( array( 'released' => true ) );
     }
 
     /**

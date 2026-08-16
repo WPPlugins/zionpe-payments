@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.6
+Stable tag: 1.19.7
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.19.7 =
+* FIXED: Apple Pay / Google Pay express payments failed at the final step with "Payment details were collected through Stripe Elements using automatic payment methods and cannot be confirmed...". The express button and the payment were configured two different ways; they now match.
+* FIXED: Buying straight from a product page answered "Your cart is empty" — a product-page purchase legitimately starts with an empty cart, and the check was firing before the product was considered.
+* FIXED: A cancelled or declined wallet payment left its order sitting in Pending. Those orders are now released as Failed, so your pending total reflects real money in flight.
+* FIXED: After updating, WordPress left you on the update screen. You are taken to the ZionPe page with the confirmation.
 
 = 1.19.6 =
 * NEW: Separate switches for where the express button appears — product page, cart page, checkout page — so you choose each one.
