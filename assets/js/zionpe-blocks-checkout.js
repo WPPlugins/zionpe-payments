@@ -614,6 +614,14 @@
                         redirect: 'if_required',
                     });
 
+                    if (confirmError && window.ZionpeUI && window.ZionpeUI.isCancellation(confirmError)) {
+                        setIsProcessing(false);
+                        return {
+                            type: emitResponse.responseTypes.ERROR,
+                            message: window.ZionpeUI.CANCEL_MESSAGE,
+                        };
+                    }
+
                     if (confirmError) {
                         setIsProcessing(false);
                         console.log('[ZionPe] Confirm error:', confirmError);
@@ -630,18 +638,15 @@
                     // their order was received. Ask, once, before committing.
                     if (paymentIntent && paymentIntent.status === 'requires_action') {
                         setIsProcessing(false);
-                        const confirmed = window.confirm(
-                            'Have you made the bank transfer?\n\n' +
-                            'Your order is placed only if you confirm. We will hold it until the ' +
-                            'money arrives (usually 0–3 business days).\n\n' +
-                            'Choose Cancel to pick a different payment method instead — no order ' +
-                            'will be created.'
-                        );
+                        const confirmed = window.ZionpeUI
+                            ? await window.ZionpeUI.confirmBankTransfer()
+                            : window.confirm('Have you made the bank transfer? Your order is placed only if you confirm.');
                         if (!confirmed) {
                             clearCachedPaymentIntent(settings);
                             return {
                                 type: emitResponse.responseTypes.ERROR,
-                                message: 'No problem — your order has not been placed. Choose another payment method.',
+                                message: (window.ZionpeUI && window.ZionpeUI.CANCEL_MESSAGE) ||
+                                    'No problem — your order has not been placed. Choose another payment method.',
                             };
                         }
                         clearCachedPaymentIntent(settings);

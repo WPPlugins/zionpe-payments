@@ -82,10 +82,20 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
 
         $script_url = ZIONPE_PAYMENTS_PLUGIN_URL . $script_path;
 
+        // Shared checkout UI (dialog + the one cancellation sentence) — the
+        // Blocks checkout must ask the same question the classic one does.
+        wp_register_script(
+            'zionpe-ui',
+            ZIONPE_PAYMENTS_PLUGIN_URL . 'assets/js/zionpe-ui.js',
+            array(),
+            ZIONPE_PAYMENTS_VERSION,
+            true
+        );
+
         wp_register_script(
             'wc-zionpe-blocks',
             $script_url,
-            array_merge( $script_asset['dependencies'], array( 'wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities', 'wp-i18n' ) ),
+            array_merge( $script_asset['dependencies'], array( 'wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities', 'wp-i18n', 'zionpe-ui' ) ),
             $script_asset['version'],
             true
         );
@@ -93,7 +103,7 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
         // Enqueue Stripe.js
         wp_enqueue_script( 'stripe-js', 'https://js.stripe.com/v3/', array(), '3.0', true );
 
-        return array( 'wc-zionpe-blocks' );
+        return array( 'zionpe-ui', 'wc-zionpe-blocks' );
     }
 
     /**

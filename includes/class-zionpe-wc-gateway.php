@@ -1296,8 +1296,17 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             . '.payment_method_zionpe img{border-radius:6px}'
         );
 
+        // Shared checkout UI (dialog + the one cancellation sentence).
+        wp_enqueue_script(
+            'zionpe-ui',
+            ZIONPE_PAYMENTS_PLUGIN_URL . 'assets/js/zionpe-ui.js',
+            array(),
+            ZIONPE_PAYMENTS_VERSION,
+            true
+        );
+
         // Our custom script - depends on jQuery and Stripe (if available)
-        $deps = array( 'jquery' );
+        $deps = array( 'jquery', 'zionpe-ui' );
         if ( $stripe_dep !== 'jquery' ) {
             $deps[] = $stripe_dep;
         }

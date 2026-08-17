@@ -634,54 +634,42 @@
     /**
      * Ask the shopper whether they actually made the transfer.
      *
-     * "Place my order" submits and the order is created On hold, waiting for the
-     * money. "Choose a different method" creates no order at all — they are
-     * still on checkout and can pick another way to pay.
+     * "Yes" submits and the order is created On hold, waiting for the money.
+     * "Choose another method" creates no order at all — they are still on
+     * checkout and can pick another way to pay.
      */
     askToConfirmBankTransfer: function(paymentIntent, $form) {
       var self = this;
-      var $box = this.$container().closest('.payment_box');
-      if (!$box.length) { $box = this.$container().parent(); }
+      var ask = (window.ZionpeUI && window.ZionpeUI.confirmBankTransfer)
+        ? window.ZionpeUI.confirmBankTransfer()
+        : Promise.resolve(window.confirm('Have you made the bank transfer? Your order is placed only if you confirm.'));
 
-      $('#zionpe-bt-confirm').remove();
+      ask.then(function(confirmed) {
+        if (confirmed) {
+          self.paymentConfirmed = true;
+          self.paymentIntentId = paymentIntent.id;
+          self.$intentInput().val(paymentIntent.id);
+          self.clearCachedPaymentIntent();
+          $form.submit();
+          return;
+        }
 
-      var $panel = $(
-        '<div id="zionpe-bt-confirm" style="margin-top:14px;padding:14px;border:1px solid #d5d8dc;border-radius:8px;background:#fbfbfc;">' +
-          '<p style="margin:0 0 6px;font-weight:600;">Have you made the bank transfer?</p>' +
-          '<p style="margin:0 0 12px;font-size:13px;line-height:1.5;">' +
-            'Your order is only placed once you confirm. We will hold it until the money arrives — ' +
-            'bank transfers usually take 0–3 business days.' +
-          '</p>' +
-          '<button type="button" class="button alt" id="zionpe-bt-yes" style="margin-right:8px;">' +
-            'I have made the transfer — place my order' +
-          '</button>' +
-          '<button type="button" class="button" id="zionpe-bt-no">Choose a different payment method</button>' +
-        '</div>'
-      );
-      $box.append($panel);
-      $('html, body').animate({ scrollTop: $panel.offset().top - 120 }, 300);
-
-      $panel.on('click', '#zionpe-bt-yes', function() {
-        self.paymentConfirmed = true;
-        self.paymentIntentId = paymentIntent.id;
-        self.$intentInput().val(paymentIntent.id);
-        self.clearCachedPaymentIntent();
-        $panel.remove();
-        $form.submit();
-      });
-
-      $panel.on('click', '#zionpe-bt-no', function() {
-        // No order, no charge — the intent is simply abandoned and a fresh one
-        // is created for whatever they pick next.
+        // No order, no charge — the intent is abandoned and a fresh one is
+        // created for whatever they pick next.
         self.clearCachedPaymentIntent();
         self.$intentInput().val('');
         self.paymentConfirmed = false;
         self.paymentIntentId = null;
-        $panel.remove();
         self.resetState();
         self.delayedSetup(150);
-        self.showError('No problem — your order has not been placed. Choose another payment method above.');
+        self.showError(self.cancelMessage());
       });
+    },
+
+    /** One sentence for a cancelled payment, whatever the rail. */
+    cancelMessage: function() {
+      return (window.ZionpeUI && window.ZionpeUI.CANCEL_MESSAGE) ||
+        'No problem — your order has not been placed. Choose another payment method.';
     },
 
     handleSubmit: function(e) {
@@ -737,7 +725,8 @@
           if (typeof $form.unblock === 'function') {
             $form.unblock();
           }
-          self.showError(result.error.message);
+          var cancelled = window.ZionpeUI && window.ZionpeUI.isCancellation(result.error);
+          self.showError(cancelled ? self.cancelMessage() : result.error.message);
           return;
         }
 
@@ -979,9 +968,9 @@
             } else if (paymentIntent.status === 'processing') {
               self.showRedirectProcessing(paymentIntentId);
             } else if (paymentIntent.status === 'requires_payment_method') {
-              self.showRedirectError('Payment was cancelled or declined by your bank. Please try again or use a different payment method.');
+              self.showRedirectError(self.cancelMessage());
             } else if (paymentIntent.status === 'canceled') {
-              self.showRedirectError('Payment was cancelled. Please try again.');
+              self.showRedirectError(self.cancelMessage());
             } else if (paymentIntent.status === 'requires_action') {
               self.showRedirectError('Additional authentication required. Please try again.');
             } else {
