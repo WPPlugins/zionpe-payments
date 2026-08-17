@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.20.0
+Stable tag: 1.20.1
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,9 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.20.1 =
+* FIXED: Bank Transfer said "Not available" even after you switched Bank Transfers on in Stripe. Stripe names this capability per country (gb_bank_transfer_payments, us_bank_transfer_payments, sepa_bank_transfer_payments…) and we were looking for a generic name that does not exist.
 
 = 1.20.0 =
 * NEW: Bank Transfer. Customers can push money from their own bank; the order is held on-hold with the payment instructions and completes on its own the moment the funds arrive. Switch Bank Transfers on in Stripe first — the settings row tells you if it is not.
