@@ -636,7 +636,12 @@
                     // instructions dialog is not a commitment — placing the order
                     // there and then told someone who had just cancelled that
                     // their order was received. Ask, once, before committing.
-                    if (paymentIntent && paymentIntent.status === 'requires_action') {
+                    const isBankTransfer =
+                        paymentIntent &&
+                        paymentIntent.next_action &&
+                        paymentIntent.next_action.type === 'display_bank_transfer_instructions';
+
+                    if (isBankTransfer) {
                         setIsProcessing(false);
                         const confirmed = window.ZionpeUI
                             ? await window.ZionpeUI.confirmBankTransfer()
@@ -646,7 +651,7 @@
                             return {
                                 type: emitResponse.responseTypes.ERROR,
                                 message: (window.ZionpeUI && window.ZionpeUI.CANCEL_MESSAGE) ||
-                                    'No problem — your order has not been placed. Choose another payment method.',
+                                    'No problem. Your order has not been placed, so you can choose another payment method.',
                             };
                         }
                         clearCachedPaymentIntent(settings);
@@ -660,7 +665,7 @@
                         };
                     }
 
-                    if (paymentIntent && paymentIntent.status === 'succeeded') {
+                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action')) {
                         console.log('[ZionPe] Payment success:', paymentIntent.id);
                         // Clear cache so next order creates new PaymentIntent
                         clearCachedPaymentIntent(settings);

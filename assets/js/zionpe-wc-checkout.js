@@ -669,7 +669,7 @@
     /** One sentence for a cancelled payment, whatever the rail. */
     cancelMessage: function() {
       return (window.ZionpeUI && window.ZionpeUI.CANCEL_MESSAGE) ||
-        'No problem — your order has not been placed. Choose another payment method.';
+        'No problem. Your order has not been placed, so you can choose another payment method.';
     },
 
     handleSubmit: function(e) {
@@ -735,7 +735,16 @@
         // money. Closing that dialog is NOT a commitment — placing the order
         // there and then produced an "Order received" page for someone who had
         // just cancelled. Ask them plainly instead.
-        if (result.paymentIntent && result.paymentIntent.status === 'requires_action') {
+        // Only a BANK TRANSFER asks this question. Pay by Bank and 3-D Secure
+        // also sit in requires_action, and asking them "have you made the bank
+        // transfer?" is nonsense — gate on the next_action only a bank transfer
+        // produces.
+        var isBankTransfer =
+          result.paymentIntent &&
+          result.paymentIntent.next_action &&
+          result.paymentIntent.next_action.type === 'display_bank_transfer_instructions';
+
+        if (isBankTransfer) {
           self.isSubmitting = false;
           if (typeof $form.unblock === 'function') {
             $form.unblock();

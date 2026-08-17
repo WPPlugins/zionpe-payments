@@ -76,7 +76,7 @@ class Zionpe_Payment_Methods {
             ),
             'pay_by_bank' => array(
                 'label'       => __( 'Pay by Bank', 'zionpe-payments' ),
-                'description' => __( 'Bank transfer / open banking. Region-matched automatically.', 'zionpe-payments' ),
+                'description' => __( 'Bank transfer or open banking, matched to your region automatically.', 'zionpe-payments' ),
                 'stripe_type' => 'pay_by_bank',
                 'default'     => 'yes',
             ),

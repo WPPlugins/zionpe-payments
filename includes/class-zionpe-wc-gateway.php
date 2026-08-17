@@ -261,7 +261,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         if ( ! empty( $data['success'] ) ) {
             set_transient( 'zionpe_secret_check', array(
                 'status'  => 'ok',
-                'message' => __( 'Site Secret verified — signed requests are active and working. Refunds and full-security payment verification are enabled.', 'zionpe-payments' ),
+                'message' => __( 'Site Secret verified. Signed requests are active and working. Refunds and full-security payment verification are enabled.', 'zionpe-payments' ),
             ), 5 * MINUTE_IN_SECONDS );
         } else {
             $msg = isset( $data['message'] ) ? $data['message'] : __( 'The Site Secret does not match this account.', 'zionpe-payments' );
@@ -343,7 +343,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             'express_heading' => array(
                 'title'       => __( 'Express Checkout', 'zionpe-payments' ),
                 'type'        => 'title',
-                'description' => __( 'Apple Pay / Google Pay buttons on your product, cart and checkout pages. The shopper taps once and their wallet supplies the email and delivery address. WooCommerce prices the order — shipping, tax, fees and coupons are all calculated by your store, never by the wallet. Choose where the buttons appear:', 'zionpe-payments' ),
+                'description' => __( 'Apple Pay / Google Pay buttons on your product, cart and checkout pages. The shopper taps once and their wallet supplies the email and delivery address. WooCommerce prices the order: shipping, tax, fees and coupons are all calculated by your store, never by the wallet. Choose where the buttons appear:', 'zionpe-payments' ),
             ),
             'express_on_product' => array(
                 'title'   => __( 'Product page', 'zionpe-payments' ),
@@ -662,7 +662,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     <?php endforeach; ?>
                 </ul>
                 <p class="zionpe-methods-note">
-                    <?php esc_html_e( 'Apple Pay and Google Pay need card payments switched on — they are card wallets. Both only appear on devices that support them (Apple Pay on Safari/iOS, Google Pay on Chrome/Android).', 'zionpe-payments' ); ?>
+                    <?php esc_html_e( 'Apple Pay and Google Pay need card payments switched on, because they are card wallets. Both only appear on devices that support them (Apple Pay on Safari/iOS, Google Pay on Chrome/Android).', 'zionpe-payments' ); ?>
                 </p>
                 <input type="hidden" name="<?php echo esc_attr( $field_key ); ?>" id="<?php echo esc_attr( $field_key ); ?>" value="<?php echo esc_attr( wp_json_encode( $methods ) ); ?>" />
                 <script>
@@ -1114,7 +1114,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         if ( $order->is_paid() || ! $order->get_meta( '_zionpe_bank_transfer' ) ) {
             return $text;
         }
-        return __( 'Thank you. Your order is reserved and is waiting for your bank transfer — it completes automatically once the money arrives (usually 0–3 business days).', 'zionpe-payments' );
+        return __( 'Thank you. Your order is reserved and is waiting for your bank transfer. It completes automatically once the money arrives, usually within 0 to 3 business days.', 'zionpe-payments' );
     }
 
     /**

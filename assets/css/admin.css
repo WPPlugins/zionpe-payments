@@ -3,7 +3,13 @@
  */
 
 .zionpe-settings-wrap {
-    max-width: 900px;
+    /* Full width, like every other WordPress admin screen. A 900px cap left
+       half the screen empty on a normal laptop and squeezed the Finance charts
+       into a column. */
+    max-width: none;
+    width: 100%;
+    padding-right: 20px;
+    box-sizing: border-box;
 }
 
 .zionpe-card {
@@ -321,5 +327,70 @@
     
     .zionpe-card .form-table th {
         width: auto;
+    }
+}
+
+
+/* ── Full-width, responsive tabs (added 1.23.0) ─────────────────────────────
+   The cards stretch with the screen, the settings tables collapse to a single
+   column on narrow ones, and the Finance charts get the room they need. */
+.zionpe-settings-wrap .nav-tab-wrapper {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+}
+
+.zionpe-settings-wrap .zionpe-card {
+    max-width: none;
+}
+
+.zionpe-settings-wrap .zionpe-card .form-table th {
+    width: 260px;
+}
+
+@media screen and (min-width: 1600px) {
+    /* Very wide screens: keep lines readable rather than stretching a text
+       field across a metre of glass. */
+    .zionpe-settings-wrap .zionpe-card .form-table td input[type="text"],
+    .zionpe-settings-wrap .zionpe-card .form-table td input[type="password"],
+    .zionpe-settings-wrap .zionpe-card .form-table td input[type="url"],
+    .zionpe-settings-wrap .zionpe-card .form-table td textarea {
+        max-width: 640px;
+    }
+}
+
+@media screen and (max-width: 960px) {
+    .zionpe-settings-wrap {
+        padding-right: 12px;
+    }
+    .zionpe-settings-wrap .zionpe-card .form-table th,
+    .zionpe-settings-wrap .zionpe-card .form-table td {
+        display: block;
+        width: auto;
+        padding-left: 0;
+        padding-right: 0;
+    }
+    .zionpe-settings-wrap .zionpe-card .form-table td input[type="text"],
+    .zionpe-settings-wrap .zionpe-card .form-table td input[type="password"],
+    .zionpe-settings-wrap .zionpe-card .form-table td input[type="url"],
+    .zionpe-settings-wrap .zionpe-card .form-table td textarea {
+        width: 100%;
+        max-width: none;
+    }
+    /* The methods list is a row of columns; stack it rather than clip it. */
+    .zionpe-methods li {
+        flex-wrap: wrap;
+    }
+    .zionpe-methods .zionpe-method-text {
+        flex: 1 1 100%;
+        order: 3;
+    }
+}
+
+@media screen and (max-width: 600px) {
+    .zionpe-settings-wrap .nav-tab-wrapper .nav-tab {
+        margin-left: 0;
+        flex: 1 1 auto;
+        text-align: center;
     }
 }

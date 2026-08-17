@@ -29,20 +29,21 @@
     var css =
       '.zionpe-modal-overlay{position:fixed;inset:0;background:rgba(15,18,22,.55);z-index:999999;display:flex;align-items:center;justify-content:center;padding:20px;opacity:0;transition:opacity .15s ease}' +
       '.zionpe-modal-overlay.is-open{opacity:1}' +
-      '.zionpe-modal{background:#fff;border-radius:14px;max-width:440px;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.28);overflow:hidden;transform:translateY(8px);transition:transform .15s ease}' +
+      '.zionpe-modal{background:#fff;border-radius:14px;max-width:560px;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.28);overflow:hidden;transform:translateY(8px);transition:transform .15s ease}' +
       '.zionpe-modal-overlay.is-open .zionpe-modal{transform:translateY(0)}' +
-      '.zionpe-modal__head{display:flex;align-items:center;gap:10px;padding:18px 22px 0}' +
+      '.zionpe-modal__head{display:flex;align-items:center;gap:12px;padding:24px 26px 0}' +
       '.zionpe-modal__badge{width:34px;height:34px;border-radius:9px;background:#111827;color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;flex:0 0 34px}' +
       '.zionpe-modal__title{margin:0;font-size:17px;font-weight:700;color:#111827;line-height:1.3}' +
-      '.zionpe-modal__body{padding:12px 22px 4px;color:#4b5563;font-size:14px;line-height:1.6}' +
+      '.zionpe-modal__body{padding:14px 26px 6px;color:#4b5563;font-size:14px;line-height:1.65}' +
       '.zionpe-modal__body p{margin:0 0 10px}' +
-      '.zionpe-modal__actions{display:flex;gap:10px;padding:16px 22px 20px;flex-wrap:wrap}' +
-      '.zionpe-modal__btn{flex:1 1 160px;border:0;border-radius:9px;padding:12px 16px;font-size:14px;font-weight:600;cursor:pointer;line-height:1.2}' +
+      '.zionpe-modal__actions{display:flex;gap:12px;padding:20px 26px 22px;flex-wrap:wrap}' +
+      '.zionpe-modal__btn{flex:1 1 auto;white-space:nowrap;border:0;border-radius:9px;padding:13px 18px;font-size:14px;font-weight:600;cursor:pointer;line-height:1.2}' +
       '.zionpe-modal__btn--primary{background:#111827;color:#fff}' +
       '.zionpe-modal__btn--primary:hover{background:#1f2937}' +
       '.zionpe-modal__btn--ghost{background:#fff;color:#374151;border:1px solid #d1d5db}' +
       '.zionpe-modal__btn--ghost:hover{background:#f9fafb}' +
-      '.zionpe-modal__note{padding:0 22px 18px;margin:0;color:#6b7280;font-size:12px;line-height:1.5}';
+      '.zionpe-modal__note{padding:0 26px 20px;margin:0;color:#6b7280;font-size:12px;line-height:1.5}' +
+      '@media (max-width:520px){.zionpe-modal__btn{flex:1 1 100%}}';
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.appendChild(document.createTextNode(css));
@@ -55,7 +56,7 @@
      * whichever rail they were on. Reassurance first, next step second.
      */
     CANCEL_MESSAGE:
-      'No problem — your order has not been placed. Choose another payment method.',
+      'No problem. Your order has not been placed, so you can choose another payment method.',
 
     /**
      * Did the shopper cancel, or did the payment actually fail?
@@ -203,8 +204,8 @@
         icon: '🏦',
         title: 'Have you made the bank transfer?',
         messages: [
-          'Your order is placed only when you confirm. We will hold it until the money arrives — bank transfers usually take 0–3 business days.',
-          'Not transferred yet? Choose another payment method instead — no order will be created.',
+          'Your order is placed only when you confirm. We will hold it until the money arrives, which usually takes 0 to 3 business days.',
+          'Not transferred yet? Choose another method instead and no order will be created.',
         ],
         confirmLabel: 'Yes, I have transferred',
         cancelLabel: 'Choose another method',
