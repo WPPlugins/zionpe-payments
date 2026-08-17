@@ -1325,6 +1325,29 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             // and re-sell the stock, and let the customer through to the
             // Thank-You page.
             $error_code = $verify_result->get_error_code();
+
+            // Still settling (Pay by Bank, bank transfer): the shopper has
+            // committed and ZionPe will call back when the funds land. Holding
+            // the order is the truth; failing it would throw away a payment
+            // that is on its way.
+            if ( 'zionpe_payment_pending' === $error_code ) {
+                $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
+                $order->update_status(
+                    'on-hold',
+                    sprintf(
+                        /* translators: %s: Stripe Payment Intent ID */
+                        __( 'ZionPe: payment started at the customer\'s bank and is settling. The order completes automatically when the funds arrive. Payment Intent: %s', 'zionpe-payments' ),
+                        $payment_intent_id
+                    )
+                );
+                $order->save();
+                WC()->cart->empty_cart();
+                return array(
+                    'result'   => 'success',
+                    'redirect' => $this->get_return_url( $order ),
+                );
+            }
+
             if ( in_array( $error_code, array( 'zionpe_api_error', 'zionpe_invalid_response' ), true ) ) {
                 $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
                 $order->update_status(
@@ -1568,6 +1591,16 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
         if ( ! $body['success'] ) {
             $message = isset( $body['message'] ) ? $body['message'] : __( 'Payment verification failed.', 'zionpe-payments' );
+            // Bank rails sit in flight for minutes or days. That is not a
+            // decline — the order goes On hold and the settlement callback
+            // completes it when the money lands.
+            if ( ! empty( $body['pending'] ) ) {
+                return new WP_Error(
+                    'zionpe_payment_pending',
+                    $message,
+                    array( 'status' => isset( $body['status'] ) ? $body['status'] : 'processing' )
+                );
+            }
             return new WP_Error( 'zionpe_verification_failed', $message );
         }
 
@@ -1640,8 +1673,98 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         $payload = file_get_contents( 'php://input' );
         $data    = json_decode( $payload, true );
 
-        if ( empty( $data ) ) {
+        if ( empty( $data ) || ! is_array( $data ) ) {
+            $this->log( 'Settlement callback: empty payload' );
             wp_die( 'Invalid webhook payload', 'ZionPe Webhook', array( 'response' => 400 ) );
+        }
+
+        // ── Authenticity ────────────────────────────────────────────────────
+        // The Site KEY is public (it is rendered into checkout markup), so it
+        // proves nothing. Only the Site SECRET does. Signature is
+        // HMAC-SHA256( secret, "<timestamp>.<raw body>" ) — the same scheme the
+        // plugin uses when calling ZionPe, so no new setup for the merchant.
+        $secret = trim( (string) $this->get_site_secret() );
+        if ( '' === $secret ) {
+            $this->log( 'Settlement callback rejected: no Site Secret configured' );
+            wp_die( 'Site Secret not configured', 'ZionPe Webhook', array( 'response' => 401 ) );
+        }
+
+        $headers   = function_exists( 'getallheaders' ) ? array_change_key_case( (array) getallheaders(), CASE_LOWER ) : array();
+        $timestamp = isset( $headers['x-zionpe-timestamp'] ) ? (string) $headers['x-zionpe-timestamp'] : '';
+        $signature = isset( $headers['x-zionpe-signature'] ) ? (string) $headers['x-zionpe-signature'] : '';
+
+        if ( '' === $timestamp || '' === $signature ) {
+            wp_die( 'Missing signature', 'ZionPe Webhook', array( 'response' => 401 ) );
+        }
+        // A replayed callback must not be able to re-open a refunded order.
+        if ( abs( time() - (int) $timestamp ) > 5 * MINUTE_IN_SECONDS ) {
+            wp_die( 'Signature expired', 'ZionPe Webhook', array( 'response' => 401 ) );
+        }
+        $expected = hash_hmac( 'sha256', $timestamp . '.' . $payload, $secret );
+        if ( ! hash_equals( $expected, $signature ) ) {
+            $this->log( 'Settlement callback rejected: bad signature' );
+            wp_die( 'Invalid signature', 'ZionPe Webhook', array( 'response' => 401 ) );
+        }
+
+        // ── Apply ───────────────────────────────────────────────────────────
+        $order_id = isset( $data['orderId'] ) ? absint( $data['orderId'] ) : 0;
+        $intent   = isset( $data['paymentIntentId'] ) ? sanitize_text_field( $data['paymentIntentId'] ) : '';
+        $status   = isset( $data['status'] ) ? sanitize_key( $data['status'] ) : '';
+        $order    = $order_id ? wc_get_order( $order_id ) : null;
+
+        if ( ! $order ) {
+            // 200 on purpose: the order is gone, retrying will not help.
+            $this->log( 'Settlement callback: unknown order ' . $order_id );
+            wp_die( 'Order not found', 'ZionPe Webhook', array( 'response' => 200 ) );
+        }
+        // Only ever touch orders this gateway owns.
+        if ( 0 !== strpos( $order->get_payment_method(), 'zionpe' ) ) {
+            wp_die( 'Not a ZionPe order', 'ZionPe Webhook', array( 'response' => 200 ) );
+        }
+
+        $this->log( sprintf( 'Settlement callback: order %d → %s (%s)', $order_id, $status, $intent ) );
+
+        switch ( $status ) {
+            case 'succeeded':
+                if ( $order->is_paid() ) {
+                    break; // idempotent: Stripe and ZionPe both retry
+                }
+                $order->payment_complete( $intent );
+                $order->add_order_note(
+                    sprintf(
+                        /* translators: %s: payment intent id */
+                        __( 'Payment confirmed by ZionPe. Payment Intent: %s', 'zionpe-payments' ),
+                        $intent
+                    )
+                );
+                $order->update_meta_data( '_zionpe_payment_intent_id', $intent );
+                $order->save();
+                break;
+
+            case 'processing':
+                // Bank rails settle later. On hold is the honest state: the
+                // shopper has committed, the money has not arrived.
+                if ( ! $order->is_paid() && ! $order->has_status( 'on-hold' ) ) {
+                    $order->update_status(
+                        'on-hold',
+                        __( 'ZionPe: payment started at the customer\'s bank. The order completes automatically when the funds settle.', 'zionpe-payments' )
+                    );
+                }
+                break;
+
+            case 'failed':
+            case 'canceled':
+                if ( ! $order->is_paid() ) {
+                    $order->update_status(
+                        'failed',
+                        sprintf(
+                            /* translators: %s: payment intent id */
+                            __( 'ZionPe reported the payment as not completed. Payment Intent: %s', 'zionpe-payments' ),
+                            $intent
+                        )
+                    );
+                }
+                break;
         }
 
         wp_die( 'Webhook processed', 'ZionPe Webhook', array( 'response' => 200 ) );

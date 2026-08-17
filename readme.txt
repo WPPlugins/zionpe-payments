@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.19.8
+Stable tag: 1.20.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.20.0 =
+* NEW: Bank Transfer. Customers can push money from their own bank; the order is held on-hold with the payment instructions and completes on its own the moment the funds arrive. Switch Bank Transfers on in Stripe first — the settings row tells you if it is not.
+* NEW: Settlement callback. ZionPe now tells your store directly when a payment succeeds, fails or is still settling, signed with your Site Secret. Orders no longer depend on the customer reaching the thank-you page — close the tab, lose signal, pay by bank days later: the order still completes.
+* IMPROVED: A payment that is still settling is no longer treated as a decline. Those orders go On hold with a clear note instead of Failed.
+* NOTE: The Site Secret is now required for the callback. Add it in ZionPe settings or on the WooCommerce gateway — either one fills in the other.
 
 = 1.19.8 =
 * IMPROVED: The Pay by Bank row now names the rail your account actually uses — "Pay by Bank (UK open banking)", "ACH Direct Debit" or "Pre-authorized debit (ACSS)" — so it is clear what you are switching on.

@@ -82,10 +82,9 @@ class Zionpe_Payment_Methods {
             ),
             'customer_balance' => array(
                 'label'       => __( 'Bank Transfer', 'zionpe-payments' ),
-                'description' => __( 'Customer pushes the money from their own bank. Settles in days, not seconds.', 'zionpe-payments' ),
+                'description' => __( 'Customer pushes the money from their own bank. The order is held until the funds arrive, then completes on its own.', 'zionpe-payments' ),
                 'stripe_type' => 'customer_balance',
                 'default'     => 'no',
-                'supported'   => false,
             ),
             'klarna' => array(
                 'label'       => __( 'Klarna', 'zionpe-payments' ),
