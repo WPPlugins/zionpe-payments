@@ -87,6 +87,9 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             add_action( 'wp_ajax_zionpe_get_redirect_data', array( $this, 'ajax_get_redirect_data' ) );
             add_action( 'wp_ajax_nopriv_zionpe_get_redirect_data', array( $this, 'ajax_get_redirect_data' ) );
             add_action( 'woocommerce_thankyou', array( $this, 'thankyou_handle_redirect_payment' ), 5, 1 );
+            add_filter( 'woocommerce_thankyou_order_received_text', array( $this, 'thankyou_text' ), 10, 2 );
+            add_action( 'woocommerce_order_details_after_order_table', array( $this, 'render_bank_transfer_details' ), 10, 1 );
+            add_action( 'woocommerce_email_after_order_table', array( $this, 'render_bank_transfer_details' ), 10, 1 );
         }
         
         // Add debug info to footer in debug mode
@@ -1062,6 +1065,98 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Bank details as a readable order note.
+     *
+     * @param array $bt Stripe's display_bank_transfer_instructions.
+     * @return string
+     */
+    protected function format_bank_transfer_note( $bt ) {
+        $lines = array( __( 'Awaiting bank transfer. Details given to the customer:', 'zionpe-payments' ) );
+
+        if ( ! empty( $bt['reference'] ) ) {
+            /* translators: %s: payment reference */
+            $lines[] = sprintf( __( 'Reference: %s', 'zionpe-payments' ), $bt['reference'] );
+        }
+        $addresses = isset( $bt['financial_addresses'] ) && is_array( $bt['financial_addresses'] ) ? $bt['financial_addresses'] : array();
+        foreach ( $addresses as $address ) {
+            $type = isset( $address['type'] ) ? $address['type'] : '';
+            $info = isset( $address[ $type ] ) && is_array( $address[ $type ] ) ? $address[ $type ] : array();
+            foreach ( $info as $label => $value ) {
+                if ( is_scalar( $value ) ) {
+                    $lines[] = ucwords( str_replace( '_', ' ', $label ) ) . ': ' . $value;
+                }
+            }
+        }
+        return implode( "\n", $lines );
+    }
+
+    /**
+     * The thank-you page must not congratulate someone who has not paid yet.
+     *
+     * @param string   $text  Default text.
+     * @param WC_Order $order Order.
+     * @return string
+     */
+    public function thankyou_text( $text, $order ) {
+        if ( ! $order || 0 !== strpos( (string) $order->get_payment_method(), 'zionpe' ) ) {
+            return $text;
+        }
+        if ( $order->is_paid() || ! $order->get_meta( '_zionpe_bank_transfer' ) ) {
+            return $text;
+        }
+        return __( 'Thank you. Your order is reserved and is waiting for your bank transfer — it completes automatically once the money arrives (usually 0–3 business days).', 'zionpe-payments' );
+    }
+
+    /**
+     * Repeat the bank details on the order-received page and in the customer
+     * email: the shopper closed Stripe's dialog long before they reach their
+     * banking app.
+     *
+     * @param WC_Order $order Order.
+     */
+    public function render_bank_transfer_details( $order ) {
+        if ( ! $order || 0 !== strpos( (string) $order->get_payment_method(), 'zionpe' ) ) {
+            return;
+        }
+        $raw = $order->get_meta( '_zionpe_bank_transfer' );
+        if ( ! $raw || $order->is_paid() ) {
+            return;
+        }
+        $bt = json_decode( $raw, true );
+        if ( ! is_array( $bt ) ) {
+            return;
+        }
+
+        $rows = array();
+        if ( ! empty( $bt['reference'] ) ) {
+            $rows[ __( 'Reference', 'zionpe-payments' ) ] = $bt['reference'];
+        }
+        $addresses = isset( $bt['financial_addresses'] ) && is_array( $bt['financial_addresses'] ) ? $bt['financial_addresses'] : array();
+        foreach ( $addresses as $address ) {
+            $type = isset( $address['type'] ) ? $address['type'] : '';
+            $info = isset( $address[ $type ] ) && is_array( $address[ $type ] ) ? $address[ $type ] : array();
+            foreach ( $info as $label => $value ) {
+                if ( is_scalar( $value ) ) {
+                    $rows[ ucwords( str_replace( '_', ' ', $label ) ) ] = $value;
+                }
+            }
+        }
+        if ( empty( $rows ) ) {
+            return;
+        }
+
+        echo '<section class="zionpe-bank-transfer" style="margin:24px 0;padding:16px;border:1px solid #d5d8dc;border-radius:8px;">';
+        echo '<h2 style="margin-top:0;">' . esc_html__( 'Complete your bank transfer', 'zionpe-payments' ) . '</h2>';
+        echo '<p>' . esc_html__( 'Send the order total using these details. Your order completes automatically once the money arrives.', 'zionpe-payments' ) . '</p>';
+        echo '<table class="woocommerce-table shop_table"><tbody>';
+        foreach ( $rows as $label => $value ) {
+            echo '<tr><th style="text-align:left;">' . esc_html( $label ) . '</th><td>' . esc_html( $value ) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+        echo '</section>';
+    }
+
+    /**
      * Mask API key for display
      */
     private function mask_key( $key ) {
@@ -1332,6 +1427,15 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             // that is on its way.
             if ( 'zionpe_payment_pending' === $error_code ) {
                 $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
+
+                // Bank details, kept on the order so the shopper can still pay
+                // after closing Stripe's dialog — and so the merchant can match
+                // the transfer when it lands.
+                $pending_data = $verify_result->get_error_data();
+                if ( is_array( $pending_data ) && ! empty( $pending_data['bankTransfer'] ) ) {
+                    $order->update_meta_data( '_zionpe_bank_transfer', wp_json_encode( $pending_data['bankTransfer'] ) );
+                    $order->add_order_note( $this->format_bank_transfer_note( $pending_data['bankTransfer'] ) );
+                }
                 $order->update_status(
                     'on-hold',
                     sprintf(
@@ -1598,7 +1702,10 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 return new WP_Error(
                     'zionpe_payment_pending',
                     $message,
-                    array( 'status' => isset( $body['status'] ) ? $body['status'] : 'processing' )
+                    array(
+                        'status'       => isset( $body['status'] ) ? $body['status'] : 'processing',
+                        'bankTransfer' => isset( $body['bankTransfer'] ) ? $body['bankTransfer'] : null,
+                    )
                 );
             }
             return new WP_Error( 'zionpe_verification_failed', $message );

@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.20.1
+Stable tag: 1.20.2
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,11 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.20.2 =
+* FIXED: Closing the bank transfer details window still placed the order, so a customer who cancelled was told "Order received". The checkout now asks "Have you made the bank transfer?" — confirm and the order is placed on hold; cancel and no order is created at all, so they can pick another payment method.
+* NEW: The bank details now stay with the order — shown again on the order-received page and in the customer's email, with the reference. Closing Stripe's window no longer loses them.
+* IMPROVED: The order-received page for an unpaid bank transfer says the payment is still awaited instead of simply thanking the customer.
 
 = 1.20.1 =
 * FIXED: Bank Transfer said "Not available" even after you switched Bank Transfers on in Stripe. Stripe names this capability per country (gb_bank_transfer_payments, us_bank_transfer_payments, sepa_bank_transfer_payments…) and we were looking for a generic name that does not exist.

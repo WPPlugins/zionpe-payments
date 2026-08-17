@@ -631,6 +631,59 @@
       });
     },
 
+    /**
+     * Ask the shopper whether they actually made the transfer.
+     *
+     * "Place my order" submits and the order is created On hold, waiting for the
+     * money. "Choose a different method" creates no order at all — they are
+     * still on checkout and can pick another way to pay.
+     */
+    askToConfirmBankTransfer: function(paymentIntent, $form) {
+      var self = this;
+      var $box = this.$container().closest('.payment_box');
+      if (!$box.length) { $box = this.$container().parent(); }
+
+      $('#zionpe-bt-confirm').remove();
+
+      var $panel = $(
+        '<div id="zionpe-bt-confirm" style="margin-top:14px;padding:14px;border:1px solid #d5d8dc;border-radius:8px;background:#fbfbfc;">' +
+          '<p style="margin:0 0 6px;font-weight:600;">Have you made the bank transfer?</p>' +
+          '<p style="margin:0 0 12px;font-size:13px;line-height:1.5;">' +
+            'Your order is only placed once you confirm. We will hold it until the money arrives — ' +
+            'bank transfers usually take 0–3 business days.' +
+          '</p>' +
+          '<button type="button" class="button alt" id="zionpe-bt-yes" style="margin-right:8px;">' +
+            'I have made the transfer — place my order' +
+          '</button>' +
+          '<button type="button" class="button" id="zionpe-bt-no">Choose a different payment method</button>' +
+        '</div>'
+      );
+      $box.append($panel);
+      $('html, body').animate({ scrollTop: $panel.offset().top - 120 }, 300);
+
+      $panel.on('click', '#zionpe-bt-yes', function() {
+        self.paymentConfirmed = true;
+        self.paymentIntentId = paymentIntent.id;
+        self.$intentInput().val(paymentIntent.id);
+        self.clearCachedPaymentIntent();
+        $panel.remove();
+        $form.submit();
+      });
+
+      $panel.on('click', '#zionpe-bt-no', function() {
+        // No order, no charge — the intent is simply abandoned and a fresh one
+        // is created for whatever they pick next.
+        self.clearCachedPaymentIntent();
+        self.$intentInput().val('');
+        self.paymentConfirmed = false;
+        self.paymentIntentId = null;
+        $panel.remove();
+        self.resetState();
+        self.delayedSetup(150);
+        self.showError('No problem — your order has not been placed. Choose another payment method above.');
+      });
+    },
+
     handleSubmit: function(e) {
       var self = this;
 
@@ -685,6 +738,20 @@
             $form.unblock();
           }
           self.showError(result.error.message);
+          return;
+        }
+
+        // Bank transfer is "pay later": Stripe shows the account details and the
+        // intent sits in requires_action until the shopper actually sends the
+        // money. Closing that dialog is NOT a commitment — placing the order
+        // there and then produced an "Order received" page for someone who had
+        // just cancelled. Ask them plainly instead.
+        if (result.paymentIntent && result.paymentIntent.status === 'requires_action') {
+          self.isSubmitting = false;
+          if (typeof $form.unblock === 'function') {
+            $form.unblock();
+          }
+          self.askToConfirmBankTransfer(result.paymentIntent, $form);
           return;
         }
 

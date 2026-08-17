@@ -623,7 +623,39 @@
                         };
                     }
 
-                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action')) {
+                    // Bank transfer leaves the intent in requires_action until the
+                    // shopper actually sends the money. Closing Stripe's
+                    // instructions dialog is not a commitment — placing the order
+                    // there and then told someone who had just cancelled that
+                    // their order was received. Ask, once, before committing.
+                    if (paymentIntent && paymentIntent.status === 'requires_action') {
+                        setIsProcessing(false);
+                        const confirmed = window.confirm(
+                            'Have you made the bank transfer?\n\n' +
+                            'Your order is placed only if you confirm. We will hold it until the ' +
+                            'money arrives (usually 0–3 business days).\n\n' +
+                            'Choose Cancel to pick a different payment method instead — no order ' +
+                            'will be created.'
+                        );
+                        if (!confirmed) {
+                            clearCachedPaymentIntent(settings);
+                            return {
+                                type: emitResponse.responseTypes.ERROR,
+                                message: 'No problem — your order has not been placed. Choose another payment method.',
+                            };
+                        }
+                        clearCachedPaymentIntent(settings);
+                        return {
+                            type: emitResponse.responseTypes.SUCCESS,
+                            meta: {
+                                paymentMethodData: {
+                                    zionpe_payment_intent_id: paymentIntent.id,
+                                },
+                            },
+                        };
+                    }
+
+                    if (paymentIntent && paymentIntent.status === 'succeeded') {
                         console.log('[ZionPe] Payment success:', paymentIntent.id);
                         // Clear cache so next order creates new PaymentIntent
                         clearCachedPaymentIntent(settings);
