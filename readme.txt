@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.21.0
+Stable tag: 1.22.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.22.0 =
+* NEW: Finance tab — twelve months of ZionPe volume as a chart, plus refunds, disputes and success rate, with your store name, description and location.
+* NEW: Express Checkout switches (product / cart / checkout pages, button colour, height and width) are now on the ZionPe page too, not only in WooCommerce settings.
+* FIXED: Payment methods could not be dragged into order on the ZionPe page.
+* FIXED: Orders created by express checkout showed "Origin: Unknown" in WooCommerce. They now carry the same attribution data a normal checkout order does.
 
 = 1.21.0 =
 * IMPROVED: The bank transfer confirmation now uses a proper ZionPe dialog instead of the browser's grey "this site says" pop-up — the least reassuring thing to show someone at the moment they are paying.

@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.21.0
+ * Version: 1.22.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.21.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.22.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1343,9 +1343,14 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 // the connection settings, the payment methods that used to be
                 // buried in WooCommerce, and the shortcode builder.
                 $zionpe_tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+                // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only refresh
+                if ( isset( $_GET['zionpe_refresh'] ) ) {
+                    delete_transient( 'zionpe_finance_summary' );
+                }
                 $zionpe_tabs = array(
                     'settings' => __( 'Settings', 'zionpe-payments' ),
                     'methods'  => __( 'Payment methods', 'zionpe-payments' ),
+                    'finance'  => __( 'Finance', 'zionpe-payments' ),
                     'shortcode'=> __( 'Shortcode builder', 'zionpe-payments' ),
                 );
                 if ( ! isset( $zionpe_tabs[ $zionpe_tab ] ) ) {
@@ -1480,6 +1485,10 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 <div class="zionpe-tab-panel" <?php echo 'methods' === $zionpe_tab ? '' : 'style="display:none;"'; ?>>
                     <?php $this->render_payment_methods_tab(); ?>
                 </div><!-- /methods tab -->
+
+                <div class="zionpe-tab-panel" <?php echo 'finance' === $zionpe_tab ? '' : 'style="display:none;"'; ?>>
+                    <?php if ( 'finance' === $zionpe_tab ) { $this->render_finance_tab(); } ?>
+                </div><!-- /finance tab -->
 
                 <div class="zionpe-tab-panel" <?php echo 'shortcode' === $zionpe_tab ? '' : 'style="display:none;"'; ?>>
                 <!-- Shortcode Builder -->
@@ -1669,6 +1678,161 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         }
 
         /**
+         * "Finance" tab — what the shop actually earned through ZionPe.
+         *
+         * The dashboard widget answers "how much today"; a shop owner needs the
+         * shape of the year: twelve months side by side, what came back as
+         * refunds, what is disputed, and how much of what was attempted
+         * succeeded. Rendered as inline SVG — no chart library, nothing loaded
+         * from outside the merchant's admin.
+         */
+        private function render_finance_tab() {
+            $site_key = get_option( self::OPTION_API_KEY, '' );
+            if ( empty( $site_key ) ) {
+                $gateway_settings = get_option( 'woocommerce_zionpe_settings', array() );
+                $site_key = is_array( $gateway_settings ) && ! empty( $gateway_settings['site_key'] ) ? $gateway_settings['site_key'] : '';
+            }
+            if ( empty( $site_key ) ) {
+                echo '<div class="zionpe-card"><p>' . esc_html__( 'Add your ZionPe Site Key on the Settings tab to see your finance summary.', 'zionpe-payments' ) . '</p></div>';
+                return;
+            }
+
+            $api  = rtrim( get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' ), '/' );
+            $data = get_transient( 'zionpe_finance_summary' );
+
+            if ( false === $data ) {
+                $response = wp_remote_post(
+                    $api . '/wp/checkout/store-analytics',
+                    array(
+                        'timeout' => 25,
+                        'headers' => array( 'Content-Type' => 'application/json' ),
+                        'body'    => wp_json_encode( array( 'siteKey' => $site_key ) ),
+                    )
+                );
+                if ( is_wp_error( $response ) ) {
+                    echo '<div class="zionpe-card"><p>' . esc_html__( 'Could not reach ZionPe for your finance summary. Try again shortly.', 'zionpe-payments' ) . '</p></div>';
+                    return;
+                }
+                $data = json_decode( wp_remote_retrieve_body( $response ), true );
+                if ( ! is_array( $data ) || empty( $data['success'] ) ) {
+                    $message = is_array( $data ) && ! empty( $data['message'] ) ? $data['message'] : __( 'Finance summary unavailable.', 'zionpe-payments' );
+                    echo '<div class="zionpe-card"><p>' . esc_html( $message ) . '</p></div>';
+                    return;
+                }
+                // Five minutes is enough to stop every page load hitting the API
+                // without the numbers ever feeling stale.
+                set_transient( 'zionpe_finance_summary', $data, 5 * MINUTE_IN_SECONDS );
+            }
+
+            $store    = isset( $data['store'] ) ? $data['store'] : array();
+            $totals   = isset( $data['totals'] ) ? $data['totals'] : array();
+            $months   = isset( $data['months'] ) && is_array( $data['months'] ) ? $data['months'] : array();
+            $currency = isset( $data['currency'] ) ? $data['currency'] : get_woocommerce_currency();
+            $symbol   = function_exists( 'get_woocommerce_currency_symbol' ) ? html_entity_decode( get_woocommerce_currency_symbol( $currency ) ) : '';
+
+            $money = function ( $value ) use ( $symbol ) {
+                return $symbol . number_format( (float) $value, 2 );
+            };
+
+            // ── Store identity ────────────────────────────────────────────
+            echo '<div class="zionpe-card">';
+            echo '<h2><span class="dashicons dashicons-store"></span> ' . esc_html( ! empty( $store['name'] ) ? $store['name'] : get_bloginfo( 'name' ) ) . '</h2>';
+            if ( ! empty( $store['description'] ) ) {
+                echo '<p style="margin:0 0 6px;color:#50575e;">' . esc_html( $store['description'] ) . '</p>';
+            }
+            if ( ! empty( $store['location'] ) ) {
+                echo '<p style="margin:0;color:#646970;font-size:13px;"><span class="dashicons dashicons-location" style="font-size:16px;height:16px;width:16px;vertical-align:text-bottom;"></span> ' . esc_html( $store['location'] ) . '</p>';
+            }
+            echo '</div>';
+
+            // ── Headline numbers ──────────────────────────────────────────
+            $cards = array(
+                array(
+                    'label' => __( 'Collected via ZionPe (12 months)', 'zionpe-payments' ),
+                    'value' => $money( isset( $totals['gross'] ) ? $totals['gross'] : 0 ),
+                    'sub'   => sprintf( /* translators: %d: payment count */ _n( '%d payment', '%d payments', (int) ( isset( $totals['payments'] ) ? $totals['payments'] : 0 ), 'zionpe-payments' ), (int) ( isset( $totals['payments'] ) ? $totals['payments'] : 0 ) ),
+                    'tone'  => '#046b2f',
+                ),
+                array(
+                    'label' => __( 'Refunded', 'zionpe-payments' ),
+                    'value' => $money( isset( $totals['refunded'] ) ? $totals['refunded'] : 0 ),
+                    'sub'   => sprintf( /* translators: %d: refund count */ _n( '%d refund', '%d refunds', (int) ( isset( $totals['refundCount'] ) ? $totals['refundCount'] : 0 ), 'zionpe-payments' ), (int) ( isset( $totals['refundCount'] ) ? $totals['refundCount'] : 0 ) ),
+                    'tone'  => '#8a2424',
+                ),
+                array(
+                    'label' => __( 'Success rate', 'zionpe-payments' ),
+                    'value' => null === ( isset( $totals['successRate'] ) ? $totals['successRate'] : null ) ? '—' : $totals['successRate'] . '%',
+                    'sub'   => sprintf( /* translators: %d: attempts */ __( '%d attempts', 'zionpe-payments' ), (int) ( isset( $totals['attempted'] ) ? $totals['attempted'] : 0 ) ),
+                    'tone'  => '#1d2327',
+                ),
+                array(
+                    'label' => __( 'Disputes', 'zionpe-payments' ),
+                    'value' => (string) (int) ( isset( $totals['disputes'] ) ? $totals['disputes'] : 0 ),
+                    'sub'   => __( 'all time', 'zionpe-payments' ),
+                    'tone'  => '#674600',
+                ),
+            );
+
+            echo '<div class="zionpe-card"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;">';
+            foreach ( $cards as $card ) {
+                echo '<div style="border:1px solid #e0e0e2;border-radius:10px;padding:14px;background:#fff;">';
+                echo '<p style="margin:0;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#646970;">' . esc_html( $card['label'] ) . '</p>';
+                echo '<p style="margin:6px 0 2px;font-size:24px;font-weight:700;color:' . esc_attr( $card['tone'] ) . ';">' . esc_html( $card['value'] ) . '</p>';
+                echo '<p style="margin:0;font-size:12px;color:#646970;">' . esc_html( $card['sub'] ) . '</p>';
+                echo '</div>';
+            }
+            echo '</div></div>';
+
+            // ── Twelve-month volume ───────────────────────────────────────
+            $max = 0.0;
+            foreach ( $months as $m ) {
+                $max = max( $max, (float) $m['gross'] );
+            }
+
+            echo '<div class="zionpe-card">';
+            echo '<h2><span class="dashicons dashicons-chart-bar"></span> ' . esc_html__( 'Monthly volume through ZionPe', 'zionpe-payments' ) . '</h2>';
+
+            if ( $max <= 0 ) {
+                echo '<p>' . esc_html__( 'No payments in the last twelve months yet. As soon as your store takes one, it appears here.', 'zionpe-payments' ) . '</p>';
+            } else {
+                $width    = 760;
+                $height   = 220;
+                $pad      = 28;
+                $count    = max( 1, count( $months ) );
+                $slot     = ( $width - $pad * 2 ) / $count;
+                $bar      = min( 42, $slot * 0.62 );
+
+                echo '<svg viewBox="0 0 ' . (int) $width . ' ' . (int) ( $height + 34 ) . '" style="width:100%;height:auto;max-width:' . (int) $width . 'px;" role="img" aria-label="' . esc_attr__( 'Monthly volume', 'zionpe-payments' ) . '">';
+                // baseline
+                echo '<line x1="' . (int) $pad . '" y1="' . (int) $height . '" x2="' . (int) ( $width - $pad ) . '" y2="' . (int) $height . '" stroke="#dcdcde" stroke-width="1" />';
+
+                $i = 0;
+                foreach ( $months as $m ) {
+                    $value = (float) $m['gross'];
+                    $h     = $max > 0 ? ( $value / $max ) * ( $height - $pad ) : 0;
+                    $x     = $pad + $i * $slot + ( $slot - $bar ) / 2;
+                    $y     = $height - $h;
+
+                    echo '<rect x="' . round( $x, 1 ) . '" y="' . round( $y, 1 ) . '" width="' . round( $bar, 1 ) . '" height="' . round( max( $h, 1 ), 1 ) . '" rx="4" fill="' . ( $value > 0 ? '#2271b1' : '#e5e5e5' ) . '"><title>' . esc_html( $m['label'] . ': ' . $money( $value ) . ' (' . (int) $m['count'] . ')' ) . '</title></rect>';
+
+                    if ( $value > 0 ) {
+                        echo '<text x="' . round( $x + $bar / 2, 1 ) . '" y="' . round( $y - 6, 1 ) . '" text-anchor="middle" font-size="10" fill="#50575e">' . esc_html( $money( $value ) ) . '</text>';
+                    }
+                    echo '<text x="' . round( $x + $bar / 2, 1 ) . '" y="' . (int) ( $height + 18 ) . '" text-anchor="middle" font-size="11" fill="#646970">' . esc_html( $m['label'] ) . '</text>';
+                    $i++;
+                }
+                echo '</svg>';
+            }
+
+            echo '<p class="description" style="margin-top:12px;">' . esc_html__( 'Payments taken through ZionPe on this store, by month. Refunds and disputes are shown above rather than netted off, so you can see both sides.', 'zionpe-payments' ) . '</p>';
+            echo '<p style="margin-top:14px;">';
+            echo '<a class="button button-primary" href="https://zionpe.com/user-app/invoices/transactions" target="_blank" rel="noopener noreferrer">' . esc_html__( 'Open full analytics in ZionPe', 'zionpe-payments' ) . '</a> ';
+            echo '<a class="button" href="' . esc_url( admin_url( 'admin.php?page=zionpe-payments&tab=finance&zionpe_refresh=1' ) ) . '">' . esc_html__( 'Refresh', 'zionpe-payments' ) . '</a>';
+            echo '</p>';
+            echo '</div>';
+        }
+
+        /**
          * Push credentials saved on this page into the WooCommerce gateway, so
          * a merchant only ever has to type them once — in either place.
          */
@@ -1806,6 +1970,26 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                     $settings = array();
                 }
                 $settings['payment_methods'] = wp_json_encode( Zionpe_Payment_Methods::normalize( $posted ) );
+
+                // Express Checkout is configured here too — a merchant should not
+                // have to go hunting through WooCommerce settings for the switch
+                // that decides whether the buttons appear at all.
+                $checkboxes = array( 'express_on_product', 'express_on_cart', 'express_on_checkout' );
+                foreach ( $checkboxes as $key ) {
+                    $settings[ $key ] = isset( $_POST[ 'woocommerce_zionpe_' . $key ] ) ? 'yes' : 'no';
+                }
+                $selects = array(
+                    'express_button_theme'  => array( 'black', 'white' ),
+                    'express_button_height' => array( '40', '48', '55' ),
+                    'express_button_width'  => array( 'full', 'auto', 'center' ),
+                );
+                foreach ( $selects as $key => $allowed ) {
+                    $value = isset( $_POST[ 'woocommerce_zionpe_' . $key ] ) ? sanitize_text_field( wp_unslash( $_POST[ 'woocommerce_zionpe_' . $key ] ) ) : '';
+                    if ( in_array( $value, $allowed, true ) ) {
+                        $settings[ $key ] = $value;
+                    }
+                }
+
                 update_option( 'woocommerce_zionpe_settings', $settings );
                 echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'Payment methods saved.', 'zionpe-payments' ) . '</p></div>';
 
@@ -1824,6 +2008,22 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 echo $gateway->generate_zionpe_wallet_status_html( 'wallet_status', array( 'title' => __( 'Apple Pay status', 'zionpe-payments' ) ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
             }
             echo '</table>';
+
+            // Express Checkout — same fields the gateway screen shows, rendered
+            // from the same definitions so the two can never disagree.
+            $fields  = $gateway->get_form_fields();
+            $express = array();
+            foreach ( array( 'express_heading', 'express_on_product', 'express_on_cart', 'express_on_checkout', 'express_button_theme', 'express_button_height', 'express_button_width' ) as $key ) {
+                if ( isset( $fields[ $key ] ) ) {
+                    $express[ $key ] = $fields[ $key ];
+                }
+            }
+            if ( ! empty( $express ) ) {
+                echo '<table class="form-table">';
+                echo $gateway->generate_settings_html( $express, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- WooCommerce escapes its own fields
+                echo '</table>';
+            }
+
             submit_button( __( 'Save payment methods', 'zionpe-payments' ) );
             echo '</form>';
             echo '<p class="description">' . sprintf(

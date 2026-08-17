@@ -552,6 +552,7 @@ class Zionpe_Express_Checkout {
         $order->calculate_taxes();
         $order->calculate_totals( false );
         $order->update_meta_data( '_zionpe_express_checkout', 'yes' );
+        $this->apply_order_attribution( $order );
         $order->set_created_via( 'zionpe_express' );
         $order->save();
 
@@ -632,6 +633,41 @@ class Zionpe_Express_Checkout {
             __( 'ZionPe express payment was not completed (wallet cancelled or declined).', 'zionpe-payments' )
         );
         wp_send_json_success( array( 'released' => true ) );
+    }
+
+    /**
+     * Carry WooCommerce's order-attribution fields onto an order we created
+     * ourselves, so it does not land in the Orders list as "Unknown".
+     *
+     * WooCommerce fills those fields with its own script on the storefront and
+     * reads them from the checkout POST. Express never posts that form, so the
+     * browser hands them to us instead and we write the same meta keys.
+     *
+     * @param WC_Order $order Order being created.
+     */
+    private function apply_order_attribution( $order ) {
+        $found = false;
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by the caller
+        foreach ( $_POST as $key => $value ) {
+            if ( 0 !== strpos( (string) $key, 'wc_order_attribution_' ) || ! is_scalar( $value ) ) {
+                continue;
+            }
+            $field = substr( (string) $key, strlen( 'wc_order_attribution_' ) );
+            $field = preg_replace( '/[^a-z0-9_]/', '', strtolower( $field ) );
+            if ( '' === $field ) {
+                continue;
+            }
+            $order->update_meta_data( '_wc_order_attribution_' . $field, sanitize_text_field( wp_unslash( $value ) ) );
+            $found = true;
+        }
+        // phpcs:enable
+
+        // Nothing came through (attribution disabled, or a consent tool blocked
+        // the script): say so honestly rather than leaving it blank.
+        if ( ! $found ) {
+            $order->update_meta_data( '_wc_order_attribution_source_type', 'typein' );
+            $order->update_meta_data( '_wc_order_attribution_utm_source', 'direct' );
+        }
     }
 
     /**

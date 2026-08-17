@@ -421,14 +421,21 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
      * @param string $hook Current admin page.
      */
     public function admin_settings_scripts( $hook ) {
-        if ( 'woocommerce_page_wc-settings' !== $hook ) {
+        // The same field is rendered on TWO screens — the WooCommerce gateway
+        // settings and ZionPe → Payment methods. Enqueuing only for the first
+        // is why dragging did nothing on the ZionPe page.
+        $on_zionpe_page = ( 'toplevel_page_zionpe-payments' === $hook );
+
+        if ( 'woocommerce_page_wc-settings' === $hook ) {
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only page check
+            $section = isset( $_GET['section'] ) ? sanitize_key( wp_unslash( $_GET['section'] ) ) : '';
+            if ( $this->id !== $section ) {
+                return;
+            }
+        } elseif ( ! $on_zionpe_page ) {
             return;
         }
-        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only page check
-        $section = isset( $_GET['section'] ) ? sanitize_key( wp_unslash( $_GET['section'] ) ) : '';
-        if ( $this->id !== $section ) {
-            return;
-        }
+
         wp_enqueue_script( 'jquery-ui-sortable' );
     }
 
@@ -659,7 +666,10 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                 </p>
                 <input type="hidden" name="<?php echo esc_attr( $field_key ); ?>" id="<?php echo esc_attr( $field_key ); ?>" value="<?php echo esc_attr( wp_json_encode( $methods ) ); ?>" />
                 <script>
-                (function($){
+                // Deliberately on DOM ready: jQuery UI Sortable is printed in
+                // the footer, so an inline IIFE here runs BEFORE it exists and
+                // silently skipped the drag setup.
+                jQuery(function($){
                     var $list = $('#zionpe-methods-list');
                     var $input = $('#<?php echo esc_js( $field_key ); ?>');
                     if (!$list.length) { return; }
@@ -717,7 +727,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     }).fail(function(){
                         $list.find('.zionpe-avail').remove();
                     });
-                })(jQuery);
+                });
                 </script>
             </td>
         </tr>
@@ -787,7 +797,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     </p>
                 </div>
                 <script>
-                (function($){
+                jQuery(function($){
                     var $panel = $('#zionpe-wallet-panel');
                     if (!$panel.length) { return; }
                     function pill(state, text){
@@ -828,7 +838,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     $('#zionpe-wallet-activate').on('click', function(){ run('register'); });
                     $('#zionpe-wallet-recheck').on('click', function(){ run('status'); });
                     run('status');
-                })(jQuery);
+                });
                 </script>
             </td>
         </tr>

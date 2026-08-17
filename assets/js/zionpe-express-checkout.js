@@ -46,8 +46,28 @@
     };
   }
 
+  /**
+   * WooCommerce records where an order came from using hidden fields its own
+   * script fills in. An order we create over AJAX never submits that form, so
+   * every express order showed "Origin: Unknown". Pass the fields through.
+   */
+  function attribution() {
+    var out = {};
+    $('input[name^="wc_order_attribution_"]').each(function () {
+      var name = $(this).attr('name');
+      var value = $(this).val();
+      if (name && value) {
+        out[name] = value;
+      }
+    });
+    return out;
+  }
+
   function post(name, data) {
-    return $.post(endpoint(name), $.extend({ nonce: P.nonce }, productContext(), data || {}));
+    return $.post(
+      endpoint(name),
+      $.extend({ nonce: P.nonce }, productContext(), attribution(), data || {})
+    );
   }
 
   function showError(message) {
