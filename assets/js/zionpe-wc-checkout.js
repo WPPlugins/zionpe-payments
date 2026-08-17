@@ -753,6 +753,31 @@
           return;
         }
 
+        // ONLY these two states mean the shopper actually went through with it.
+        // Stripe resolves confirmPayment with NO error and the intent still in
+        // requires_action / requires_payment_method when someone closes the Pay
+        // by Bank window or backs out of 3-D Secure. Treating "there is an
+        // intent" as success is what placed an order for a Pay by Bank payment
+        // the shopper had just cancelled.
+        var paidStatus = result.paymentIntent && result.paymentIntent.status;
+        var wentThrough = paidStatus === 'succeeded' || paidStatus === 'processing';
+
+        if (result.paymentIntent && !wentThrough) {
+          self.isSubmitting = false;
+          if (typeof $form.unblock === 'function') {
+            $form.unblock();
+          }
+          console.log('[ZionPe] Payment not completed, status:', paidStatus);
+          self.clearCachedPaymentIntent();
+          self.$intentInput().val('');
+          self.paymentConfirmed = false;
+          self.paymentIntentId = null;
+          self.resetState();
+          self.delayedSetup(150);
+          self.showError(self.cancelMessage());
+          return;
+        }
+
         if (result.paymentIntent) {
           console.log('[ZionPe] Payment successful:', result.paymentIntent.id);
           

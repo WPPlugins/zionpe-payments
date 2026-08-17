@@ -665,7 +665,12 @@
                         };
                     }
 
-                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_action')) {
+                    // Same rule as the classic checkout: an intent left in
+                    // requires_action or requires_payment_method means the
+                    // shopper closed the bank window, not that they paid.
+                    // Accepting requires_action here (my own change in 1.23.0)
+                    // is what placed orders for cancelled Pay by Bank payments.
+                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
                         console.log('[ZionPe] Payment success:', paymentIntent.id);
                         // Clear cache so next order creates new PaymentIntent
                         clearCachedPaymentIntent(settings);
@@ -680,10 +685,14 @@
                         };
                     }
 
+                    // Anything else: no order, and the same calm sentence every
+                    // cancelled payment gets.
                     setIsProcessing(false);
+                    clearCachedPaymentIntent(settings);
                     return {
                         type: emitResponse.responseTypes.ERROR,
-                        message: 'Payment could not be processed.',
+                        message: (window.ZionpeUI && window.ZionpeUI.CANCEL_MESSAGE) ||
+                            'No problem. Your order has not been placed, so you can choose another payment method.',
                     };
 
                 } catch (err) {
