@@ -63,6 +63,21 @@
     /**
      * Get cached PaymentIntent from sessionStorage
      */
+    /**
+     * Kill an intent the shopper walked away from, so Stripe stops waiting for
+     * money against an order that will never exist.
+     */
+    const abandonIntent = (cfg, paymentIntentId) => {
+        if (!paymentIntentId || !cfg || !cfg.api_base_url) {
+            return;
+        }
+        fetch(cfg.api_base_url.replace(/\/+$/, '') + '/wp/checkout/cancel-intent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ siteKey: cfg.site_key || '', paymentIntentId }),
+        }).catch(() => {});
+    };
+
     /** Cache key includes the method set — see the classic checkout note. */
     const blocksCacheKey = (cfg) => {
         const types = ((cfg && cfg.enabled_payment_method_types) || []).slice().sort().join('-');
@@ -647,6 +662,7 @@
                             ? await window.ZionpeUI.confirmBankTransfer()
                             : window.confirm('Have you made the bank transfer? Your order is placed only if you confirm.');
                         if (!confirmed) {
+                            abandonIntent(settings, paymentIntent.id);
                             clearCachedPaymentIntent(settings);
                             return {
                                 type: emitResponse.responseTypes.ERROR,
@@ -688,6 +704,9 @@
                     // Anything else: no order, and the same calm sentence every
                     // cancelled payment gets.
                     setIsProcessing(false);
+                    if (paymentIntent && paymentIntent.id) {
+                        abandonIntent(settings, paymentIntent.id);
+                    }
                     clearCachedPaymentIntent(settings);
                     return {
                         type: emitResponse.responseTypes.ERROR,

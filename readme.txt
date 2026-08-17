@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.23.1
+Stable tag: 1.23.2
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,9 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.23.2 =
+* FIXED: Backing out of a payment now cancels it properly. Stripe sends bank transfer instructions the moment the payment starts, so a customer who then chose another method had been asked to send money for an order that was never placed. The request is cancelled, and the dialog tells them to ignore that email.
 
 = 1.23.1 =
 * FIXED (important): Cancelling a Pay by Bank payment still placed the order. Closing the bank window leaves the payment unfinished, and we were reading that as success. An order is now only created when the payment actually succeeded or is genuinely settling.

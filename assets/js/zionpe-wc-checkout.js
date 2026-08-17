@@ -654,8 +654,9 @@
           return;
         }
 
-        // No order, no charge — the intent is abandoned and a fresh one is
-        // created for whatever they pick next.
+        // No order, no charge. Cancel the intent so Stripe stops waiting for
+        // money against it, then start a fresh one for whatever they pick next.
+        self.abandonIntent(paymentIntent.id);
         self.clearCachedPaymentIntent();
         self.$intentInput().val('');
         self.paymentConfirmed = false;
@@ -663,6 +664,30 @@
         self.resetState();
         self.delayedSetup(150);
         self.showError(self.cancelMessage());
+      });
+    },
+
+    /**
+     * Kill an intent the shopper walked away from.
+     *
+     * Bank transfer forces this: Stripe emails the funding instructions the
+     * moment the intent is confirmed, so a shopper who then picks another
+     * method has been told to send money for an order that will never exist.
+     * Cancelling makes sure nothing can be collected against it.
+     */
+    abandonIntent: function(paymentIntentId) {
+      if (!paymentIntentId || typeof zionpe_wc_params === 'undefined') { return; }
+      var apiUrl = (zionpe_wc_params.api_base_url || '').replace(/\/+$/, '');
+      if (!apiUrl) { return; }
+      $.ajax({
+        url: apiUrl + '/wp/checkout/cancel-intent',
+        method: 'POST',
+        contentType: 'application/json',
+        timeout: 15000,
+        data: JSON.stringify({
+          siteKey: zionpe_wc_params.site_key,
+          paymentIntentId: paymentIntentId
+        })
       });
     },
 
@@ -768,6 +793,7 @@
             $form.unblock();
           }
           console.log('[ZionPe] Payment not completed, status:', paidStatus);
+          self.abandonIntent(result.paymentIntent.id);
           self.clearCachedPaymentIntent();
           self.$intentInput().val('');
           self.paymentConfirmed = false;

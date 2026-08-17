@@ -209,7 +209,7 @@
         ],
         confirmLabel: 'Yes, I have transferred',
         cancelLabel: 'Choose another method',
-        note: 'You can find the bank details again in your order email.',
+        note: 'Your bank may already have emailed you these details. If you choose another method we cancel the request, so please ignore that email.',
       });
     },
   };
