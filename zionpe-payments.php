@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.24.0
+ * Version: 1.24.1
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.24.0' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.24.1' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1278,8 +1278,11 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 // setting of its own. It is the one place a merchant is told
                 // their whole store is currently taking no money, which is the
                 // single most expensive thing to leave switched on by mistake.
+                // $api_key is where this screen keeps the Site Key (falling back
+                // to the gateway's own setting just above). Reading a $site_key
+                // that does not exist here is why this banner never appeared.
                 $zionpe_sandbox = class_exists( 'Zionpe_WC_Gateway' )
-                    && Zionpe_WC_Gateway::key_is_sandbox( $site_key );
+                    && Zionpe_WC_Gateway::key_is_sandbox( $api_key );
                 if ( $zionpe_sandbox ) :
                     ?>
                     <div class="notice notice-warning" style="margin:12px 0;display:flex;align-items:center;gap:10px;">

@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.24.0
+Stable tag: 1.24.1
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,9 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.24.1 =
+* Sandbox is now labelled on the WooCommerce payment providers list and on the ZionPe gateway settings screen, so a store left in sandbox cannot look like a live one.
 
 = 1.24.0 =
 * NEW: Sandbox. A sandbox Site Key puts the whole checkout in sandbox, with a badge on the payment form. No real card is charged and sandbox orders never reach your revenue figures.

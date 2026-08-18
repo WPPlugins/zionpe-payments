@@ -67,6 +67,19 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         $this->api_base_url = $this->get_api_url();
         $this->site_key     = $this->get_site_key();
 
+        // Sandbox has to be readable from the payment providers list itself.
+        // WooCommerce's own "Active" pill only says the gateway is switched on,
+        // never which world it is switched on in, so a store quietly left in
+        // sandbox would look completely normal there. This is the one place a
+        // merchant scanning their gateways can see it. It is set after
+        // init_settings() because the Site Key that carries the mode is a
+        // setting, and it is not available any earlier.
+        if ( $this->is_sandbox() ) {
+            $this->method_title      .= ' ' . __( '(Sandbox)', 'zionpe-payments' );
+            $this->method_description = __( 'SANDBOX: this store is not taking real payments. No card is charged and nothing reaches your payouts.', 'zionpe-payments' )
+                . ' ' . $this->method_description;
+        }
+
         // Actions
         add_action( 'woocommerce_update_options_payment_gateways_' . $this->id, array( $this, 'process_admin_options' ) );
         add_action( 'wp_enqueue_scripts', array( $this, 'payment_scripts' ) );
@@ -1260,6 +1273,24 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         echo '<input type="hidden" name="' . esc_attr( $intent_name ) . '" id="' . esc_attr( $intent_name ) . '" value="" />';
         echo '<input type="hidden" name="zionpe_payment_method_id" id="zionpe_payment_method_id" value="" />';
         echo '<input type="hidden" name="zionpe_redirect_flow" id="zionpe_redirect_flow" value="" />';
+    }
+
+    /**
+     * The gateway settings screen.
+     *
+     * The merchant pastes the Site Key on this very page, so it is the natural
+     * place to tell them what that key just did. Without it, the only visible
+     * difference between a live store and a sandbox one is a few characters in
+     * a text field.
+     */
+    public function admin_options() {
+        if ( $this->is_sandbox() ) {
+            echo '<div style="display:flex;align-items:center;gap:10px;margin:0 0 18px;padding:12px 16px;border:1px solid #f0c36d;background:#fff8e6;border-radius:10px;color:#7a5b12;font-size:13px;line-height:1.5;max-width:900px;">'
+                . '<strong style="letter-spacing:.02em;">' . esc_html__( 'SANDBOX', 'zionpe-payments' ) . '</strong>'
+                . '<span>' . esc_html__( 'This Site Key is a sandbox key, so this store takes no real payments. Paste your live Site Key and Site Secret when you are ready to sell.', 'zionpe-payments' ) . '</span>'
+                . '</div>';
+        }
+        parent::admin_options();
     }
 
     /**
