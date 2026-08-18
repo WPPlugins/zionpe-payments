@@ -830,6 +830,27 @@
 
         // RENDER: Payment element
         return createElement('div', { className: 'zionpe-blocks-payment' },
+            // A sandbox checkout has to look like one. Without this a merchant
+            // who left the sandbox key in place would have a shop that takes
+            // orders and never takes money, with nothing on the page saying so.
+            settings.sandbox && createElement('div', {
+                style: {
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    margin: '0 0 12px',
+                    padding: '10px 12px',
+                    border: '1px solid #f0c36d',
+                    background: '#fff8e6',
+                    borderRadius: '8px',
+                    color: '#7a5b12',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                },
+            },
+                createElement('span', { style: { fontWeight: 700, letterSpacing: '.02em' } }, 'SANDBOX'),
+                createElement('span', null, 'This checkout is in sandbox. No real card is charged and no money moves.')
+            ),
             createElement('div', {
                 id: containerId,
                 style: {

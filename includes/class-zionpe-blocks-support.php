@@ -144,6 +144,9 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
             'supports'     => array_filter( $this->gateway ? $this->gateway->supports : array(), array( $this->gateway, 'supports' ) ),
             'api_base_url' => $api_url,
             'site_key'     => $site_key,
+            // The Site Key carries the mode, so Blocks can label the checkout
+            // without a second setting to keep in sync.
+            'sandbox'      => class_exists( 'Zionpe_WC_Gateway' ) ? Zionpe_WC_Gateway::key_is_sandbox( $site_key ) : false,
             'currency'     => get_woocommerce_currency(),
             'enabled_payment_method_types' => $this->gateway ? $this->gateway->get_enabled_payment_method_types() : array( 'card' ),
             // Same source of truth as the classic checkout: the merchant's

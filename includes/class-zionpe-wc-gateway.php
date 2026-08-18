@@ -161,6 +161,25 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Is this store running against ZionPe's sandbox?
+     *
+     * The Site Key carries its own mode, so there is no separate switch for a
+     * merchant to forget: paste the sandbox key and the whole store is in
+     * sandbox, paste the live one and it is live. Anything that is not
+     * explicitly a sandbox key is treated as live, which is the safe direction
+     * to be wrong in.
+     */
+    public function is_sandbox() {
+        return self::key_is_sandbox( $this->get_site_key() );
+    }
+
+    /** Static form, so the admin screens can ask without building a gateway. */
+    public static function key_is_sandbox( $site_key ) {
+        $site_key = (string) $site_key;
+        return 0 === strpos( $site_key, 'zionpe_sandbox_' ) || 0 === strpos( $site_key, 'zionpe_test_' );
+    }
+
+    /**
      * Get Site Key from various sources
      */
     protected function get_site_key() {
@@ -1226,6 +1245,11 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             echo wp_kses_post( wpautop( wptexturize( $this->description ) ) );
         }
 
+        // A sandbox checkout has to LOOK like one. A merchant who forgets to
+        // swap the live key back in would otherwise have a shop that takes
+        // orders and never takes money, and nothing on the page would say so.
+        echo self::sandbox_notice_html( $this->is_sandbox() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from literals below
+
         $container_id = $this->get_element_container_id();
         $intent_name  = $this->get_intent_input_name();
 
@@ -1236,6 +1260,23 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         echo '<input type="hidden" name="' . esc_attr( $intent_name ) . '" id="' . esc_attr( $intent_name ) . '" value="" />';
         echo '<input type="hidden" name="zionpe_payment_method_id" id="zionpe_payment_method_id" value="" />';
         echo '<input type="hidden" name="zionpe_redirect_flow" id="zionpe_redirect_flow" value="" />';
+    }
+
+    /**
+     * The one sandbox banner, so every surface says the same thing.
+     *
+     * Returns an empty string in live mode, which is what makes it safe to call
+     * unconditionally wherever a checkout is rendered.
+     */
+    public static function sandbox_notice_html( $is_sandbox ) {
+        if ( ! $is_sandbox ) {
+            return '';
+        }
+
+        return '<div style="display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e6;border-radius:8px;color:#7a5b12;font-size:13px;line-height:1.5;">'
+            . '<span style="font-weight:700;letter-spacing:.02em;">' . esc_html__( 'SANDBOX', 'zionpe-payments' ) . '</span>'
+            . '<span>' . esc_html__( 'This checkout is in sandbox. No real card is charged and no money moves.', 'zionpe-payments' ) . '</span>'
+            . '</div>';
     }
 
     /**
