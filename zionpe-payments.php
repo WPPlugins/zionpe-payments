@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.24.1
+ * Version: 1.24.2
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.24.1' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.24.2' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -49,6 +49,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         const OPTION_WC_ENABLED = 'zionpe_wc_enabled';
         const OPTION_RETURN_URL = 'zionpe_return_url';
         const OPTION_SUCCESS_MESSAGE = 'zionpe_success_message';
+        const OPTION_AUTO_UPDATE = 'zionpe_auto_update';
 
         /**
          * Get single instance
@@ -84,6 +85,10 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             add_filter( 'pre_set_site_transient_update_plugins', array( $this, 'check_for_plugin_update' ), 99 );
             add_filter( 'site_transient_update_plugins', array( $this, 'check_for_plugin_update' ), 99 );
             add_filter( 'plugins_api', array( $this, 'plugin_info' ), 20, 3 );
+
+            // Install ZionPe updates in the background, the way WordPress
+            // updates itself, unless the merchant turned it off in settings.
+            add_filter( 'auto_update_plugin', array( $this, 'auto_update_zionpe' ), 10, 2 );
             
             // Clear stale update cache on admin init
             add_action( 'admin_init', array( $this, 'maybe_clear_update_cache' ) );
@@ -181,11 +186,77 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 'default' => '',
             ));
 
+            register_setting( self::OPTION_GROUP, self::OPTION_AUTO_UPDATE, array(
+                'type' => 'string',
+                'sanitize_callback' => array( $this, 'sanitize_yes_no' ),
+                'default' => 'yes',
+            ));
+
             register_setting( self::OPTION_GROUP, self::OPTION_SUCCESS_MESSAGE, array(
                 'type' => 'string',
                 'sanitize_callback' => 'sanitize_textarea_field',
                 'default' => 'Thank you for your payment! Your transaction has been completed successfully.',
             ));
+        }
+
+        /**
+         * Settings checkbox: anything but "yes" is "no".
+         */
+        public function sanitize_yes_no( $value ) {
+            return 'yes' === $value ? 'yes' : 'no';
+        }
+
+        /**
+         * WordPress background updates: on for this plugin unless the
+         * merchant switched "Install updates automatically" off. Other
+         * plugins keep whatever WordPress decided.
+         */
+        public function auto_update_zionpe( $update, $item ) {
+            $file = isset( $item->plugin ) ? $item->plugin : '';
+            if ( plugin_basename( __FILE__ ) !== $file ) {
+                return $update;
+            }
+            return 'no' !== get_option( self::OPTION_AUTO_UPDATE, 'yes' );
+        }
+
+        /**
+         * Security notice when this server runs a PHP version with a known
+         * critical flaw. The safe versions come from ZionPe's update check
+         * (php_security in update-info), so a new advisory needs no release.
+         */
+        private function maybe_show_php_security_notice( $screen ) {
+            if ( ! $screen || ! current_user_can( 'manage_options' ) ) {
+                return;
+            }
+            $relevant_screens = array( 'dashboard', 'toplevel_page_zionpe-payments', 'plugins', 'woocommerce_page_wc-settings', 'update-core' );
+            if ( ! in_array( $screen->id, $relevant_screens, true ) ) {
+                return;
+            }
+            $info = get_transient( 'zionpe_update_info' );
+            if ( ! is_array( $info ) || empty( $info['php_security']['patched'] ) ) {
+                return;
+            }
+            $advisory = $info['php_security'];
+            $branch   = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION;
+            $target   = '';
+            if ( isset( $advisory['patched'][ $branch ] ) ) {
+                if ( version_compare( PHP_VERSION, $advisory['patched'][ $branch ], '<' ) ) {
+                    $target = $advisory['patched'][ $branch ];
+                }
+            } elseif ( ! empty( $advisory['oldestSupportedBranch'] ) && version_compare( $branch, $advisory['oldestSupportedBranch'], '<' ) ) {
+                $target = isset( $advisory['patched']['8.4'] ) ? $advisory['patched']['8.4'] : '';
+            }
+            if ( '' === $target ) {
+                return;
+            }
+            echo '<div class="notice notice-error"><p><strong>' . esc_html__( 'ZionPe security notice:', 'zionpe-payments' ) . '</strong> ' .
+                sprintf(
+                    /* translators: 1: current PHP version, 2: safe PHP version */
+                    esc_html__( 'This server runs PHP %1$s, which has a critical security flaw that can let attackers into your server and read your store\'s keys. Ask your hosting provider to update PHP to %2$s or newer, then create a new Site Secret in your ZionPe dashboard and paste it here.', 'zionpe-payments' ),
+                    esc_html( PHP_VERSION ),
+                    esc_html( $target )
+                ) .
+                '</p></div>';
         }
 
         /**
@@ -299,6 +370,8 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             // Nudge for the Site Secret: without it, refunds fail and
             // server-to-server calls run in reduced-security mode.
             $this->maybe_show_site_secret_notice( $screen );
+
+            $this->maybe_show_php_security_notice( $screen );
             
             // Show update notice on all admin pages
             $this->show_update_notice();
@@ -360,7 +433,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 // Fetch update info from API
                 $api_base_url = get_option( self::OPTION_API_BASE_URL, 'https://zionpe.com/api' );
                 $response = wp_remote_get( 
-                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION . '&t=' . time(),
+                    trailingslashit( $api_base_url ) . 'wp/plugin/update-info?current_version=' . ZIONPE_PAYMENTS_VERSION . '&php=' . rawurlencode( PHP_VERSION ) . '&t=' . time(),
                     array( 'timeout' => 10 )
                 );
                 
@@ -1485,6 +1558,16 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                                 <td>
                                     <input name="<?php echo esc_attr( self::OPTION_RETURN_URL ); ?>" type="url" id="zionpe_return_url" value="<?php echo esc_attr( $return_url ); ?>" class="regular-text" placeholder="<?php echo esc_attr( home_url( '/thank-you/' ) ); ?>" />
                                     <p class="description"><?php esc_html_e( 'URL to redirect customers after successful payment (for shortcode payments). Leave empty to stay on same page.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    <label for="zionpe_auto_update"><?php esc_html_e( 'Automatic updates', 'zionpe-payments' ); ?></label>
+                                </th>
+                                <td>
+                                    <input type="hidden" name="<?php echo esc_attr( self::OPTION_AUTO_UPDATE ); ?>" value="no" />
+                                    <label><input name="<?php echo esc_attr( self::OPTION_AUTO_UPDATE ); ?>" type="checkbox" id="zionpe_auto_update" value="yes" <?php checked( 'no' !== get_option( self::OPTION_AUTO_UPDATE, 'yes' ) ); ?> /> <?php esc_html_e( 'Install ZionPe updates automatically', 'zionpe-payments' ); ?></label>
+                                    <p class="description"><?php esc_html_e( 'WordPress installs new ZionPe versions in the background, so security and payment fixes reach your store without you having to click Update.', 'zionpe-payments' ); ?></p>
                                 </td>
                             </tr>
                             <tr>
