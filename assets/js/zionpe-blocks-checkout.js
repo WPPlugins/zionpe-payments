@@ -13,7 +13,7 @@
     'use strict';
 
     const { registerPaymentMethod } = window.wc.wcBlocksRegistry;
-    const { createElement, useState, useEffect, useCallback } = window.wp.element;
+    const { createElement, useState, useEffect, useCallback, useRef } = window.wp.element;
     const { decodeEntities } = window.wp.htmlEntities;
     const { getSetting } = window.wc.wcSettings;
 
@@ -43,6 +43,59 @@
         return Array.isArray(order) && order.length
             ? order
             : ['card', 'google_pay', 'apple_pay', 'link'];
+    };
+
+    /**
+     * Pay with ZionPe button (1.25.0, design §26.26): black, full width, 48px,
+     * the Z mark + "Pay with ZionPe", above the card form and its Apple Pay /
+     * Google Pay. Pressing it places the order the normal Blocks way with
+     * zionpe_pwz_flow=1; the gateway answers with ZionPe's sheet as the
+     * redirect and WooCommerce opens it in the same tab.
+     */
+    const PWZ_CSS = '.zionpe-pwz{margin:0 0 14px}'
+        + '.zionpe-pwz-button{display:flex!important;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;margin:0;padding:0 16px;border:0!important;border-radius:6px!important;background:#000!important;color:#fff!important;font-size:17px;font-weight:600;line-height:1;letter-spacing:0;text-transform:none;cursor:pointer;box-shadow:none!important}'
+        + '.zionpe-pwz-button:hover{background:#1F2937!important}'
+        + '.zionpe-pwz-button:focus-visible{outline:2px solid #9CA3AF;outline-offset:2px}'
+        + '.zionpe-pwz-button[disabled]{opacity:.7;cursor:wait}'
+        + '.zionpe-pwz-or{display:flex;align-items:center;gap:12px;margin:14px 0 0;font-size:12px;color:#6b7280}'
+        + '.zionpe-pwz-or:before,.zionpe-pwz-or:after{content:"";flex:1;height:1px;background:#e5e7eb}';
+
+    const ensurePwzCss = () => {
+        if (document.getElementById('zionpe-pwz-css')) return;
+        const style = document.createElement('style');
+        style.id = 'zionpe-pwz-css';
+        style.textContent = PWZ_CSS;
+        document.head.appendChild(style);
+    };
+
+    const ZionpeMark = () => createElement('svg', {
+        'aria-hidden': 'true',
+        focusable: 'false',
+        viewBox: '225 258 575 508',
+        width: 22,
+        height: 19,
+        fill: 'currentColor',
+        style: { flexShrink: 0, display: 'block' },
+    },
+        createElement('path', { d: 'M513.68,268.51c-.05.86-2.89,74.72-91.07,164.63h-186.56c69.85-89.6,70.92-160.31,70.92-164.32l206.71-.3h0Z' }),
+        createElement('path', { d: 'M781.25,268.51c0,1.02-4.06,106.71-153.87,219.3-176.2,132.44-178.23,262.25-178.23,267.68h-206.71c.41-6.8,8.43-109.6,153.92-219,176.2-132.39,178.23-262.2,178.23-267.68l206.66-.3Z' }),
+        createElement('path', { d: 'M787.95,590.86c-70.05,89.75-71.17,160.67-71.17,164.63h-206.71c.3-5.69,5.89-77.67,91.37-164.63h186.51Z' })
+    );
+
+    const PwzButton = ({ cfg, onClick, disabled }) => {
+        ensurePwzCss();
+        const label = (cfg && cfg.pay_with_zionpe_label) || 'Pay with ZionPe';
+        return createElement('div', { className: 'zionpe-pwz' },
+            createElement('button', {
+                type: 'button',
+                className: 'zionpe-pwz-button',
+                'aria-label': label,
+                disabled: !!disabled,
+                onClick: onClick,
+            }, createElement(ZionpeMark), createElement('span', null, label)),
+            createElement('div', { className: 'zionpe-pwz-or' },
+                createElement('span', null, (cfg && cfg.pay_with_zionpe_or) || 'Or pay another way'))
+        );
     };
 
     /**
@@ -228,6 +281,48 @@
         const [redirectPaymentIntent, setRedirectPaymentIntent] = useState(null);
         const [redirectStatus, setRedirectStatus] = useState('none');
         const [redirectMessage, setRedirectMessage] = useState('');
+
+        // Pay with ZionPe: only on the main row, only when the shop allows it.
+        const [pwzHidden, setPwzHidden] = useState(false);
+        const [pwzBusy, setPwzBusy] = useState(false);
+        const pwzClickedAt = useRef(0);
+        const pwzOn = methodName === 'zionpe' && !!settings.pay_with_zionpe && !pwzHidden;
+        const onSubmit = props && props.onSubmit;
+
+        const startPwz = () => {
+            if (pwzBusy || typeof onSubmit !== 'function') return;
+            // onPaymentSetup reads this; a stale press (the form needed fixing
+            // and the shopper later presses Place order) must not count.
+            pwzClickedAt.current = Date.now();
+            setPwzBusy(true);
+            setTimeout(() => setPwzBusy(false), 8000);
+            onSubmit();
+        };
+
+        // The order failed or ZionPe said Pay with ZionPe is not available for
+        // it: give the button back, or hide it and keep the normal methods.
+        useEffect(() => {
+            const reg = eventRegistration || {};
+            const onFail = reg.onCheckoutFail || reg.onCheckoutAfterProcessingWithError;
+            if (typeof onFail !== 'function') return undefined;
+            const unsubscribe = onFail((result) => {
+                pwzClickedAt.current = 0;
+                setPwzBusy(false);
+                const details = result && result.processingResponse && result.processingResponse.paymentDetails;
+                if (details && details.zionpe_pwz_unavailable === 'yes') {
+                    setPwzHidden(true);
+                }
+                return true;
+            });
+            return () => { if (typeof unsubscribe === 'function') unsubscribe(); };
+        }, [eventRegistration]);
+
+        const pwzBlock = pwzOn
+            ? createElement(PwzButton, { cfg: settings, onClick: startPwz, disabled: pwzBusy })
+            : null;
+        const withPwz = (child) => pwzBlock
+            ? createElement('div', null, pwzBlock, child)
+            : child;
 
         // Check for redirect return on mount
         useEffect(() => {
@@ -550,6 +645,21 @@
             const unsubscribe = onPaymentSetup(async () => {
                 console.log('[ZionPe] onPaymentSetup called, billingComplete:', billingComplete, 'redirectPaymentIntent:', redirectPaymentIntent);
 
+                // Pay with ZionPe pressed just now: no card here. The gateway
+                // gets this order's intent and redirects to ZionPe's sheet.
+                const pwzAt = pwzClickedAt.current;
+                pwzClickedAt.current = 0;
+                if (pwzAt && Date.now() - pwzAt < 15000) {
+                    return {
+                        type: emitResponse.responseTypes.SUCCESS,
+                        meta: {
+                            paymentMethodData: {
+                                zionpe_pwz_flow: '1',
+                            },
+                        },
+                    };
+                }
+
                 // If we have a payment intent from redirect return, use it directly
                 if (redirectPaymentIntent) {
                     console.log('[ZionPe] Using redirect payment intent:', redirectPaymentIntent);
@@ -776,7 +886,7 @@
 
         // RENDER: Show message if billing not complete
         if (!billingComplete) {
-            return createElement('div', {
+            return withPwz(createElement('div', {
                 style: {
                     padding: '20px',
                     backgroundColor: '#fef3c7',
@@ -800,23 +910,23 @@
                         fontSize: '13px',
                     },
                 }, 'Missing: ' + missingFields.join(', '))
-            );
+            ));
         }
 
         // RENDER: Loading state
         if (isLoading) {
-            return createElement('div', {
+            return withPwz(createElement('div', {
                 style: {
                     padding: '25px',
                     textAlign: 'center',
                     color: '#6b7280',
                 },
-            }, 'Loading payment form...');
+            }, 'Loading payment form...'));
         }
 
         // RENDER: Error state
         if (error) {
-            return createElement('div', {
+            return withPwz(createElement('div', {
                 style: {
                     padding: '15px',
                     backgroundColor: '#fee2e2',
@@ -825,7 +935,7 @@
                     color: '#dc2626',
                     fontSize: '14px',
                 },
-            }, error);
+            }, error));
         }
 
         // RENDER: Payment element
@@ -851,6 +961,7 @@
                 createElement('span', { style: { fontWeight: 700, letterSpacing: '.02em' } }, 'SANDBOX'),
                 createElement('span', null, 'This checkout is in sandbox. No real card is charged and no money moves.')
             ),
+            pwzBlock,
             createElement('div', {
                 id: containerId,
                 style: {

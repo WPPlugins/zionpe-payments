@@ -1250,6 +1250,470 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         return empty( $this->get_site_key() );
     }
 
+    // ─────────────────────────────────────────────────────────────────────
+    // Pay with ZionPe (1.25.0)
+    //
+    // The shopper's saved ZionPe card lives with ZionPe, not with this store,
+    // so the plugin cannot show it. It sends the shopper to ZionPe's hosted
+    // sheet instead, which pays THIS order's own PaymentIntent (the one
+    // create-intent made) and then comes back to the order-received page with
+    // payment_intent + payment_intent_client_secret + redirect_status, exactly
+    // like Stripe after 3D Secure. thankyou_handle_redirect_payment() records
+    // it from there, verified with ZionPe like every other redirect payment.
+    // Contract: ZionPe vault, PAY_WITH_ZIONPE_SCOPE.md §13.2.
+    // ─────────────────────────────────────────────────────────────────────
+
+    /** Order meta: the Pay with ZionPe intent for this order (id, sheet, amount). */
+    const PWZ_META = '_zionpe_pwz_intent';
+
+    /**
+     * Is Pay with ZionPe on for this merchant, according to ZionPe?
+     *
+     * get-config answers payWithZionPe: { enabled } for the merchant's own
+     * switch and their live key. Cached, so a checkout page never waits on
+     * ZionPe more than once every 10 minutes.
+     *
+     * @param string $site_key     Site Key.
+     * @param string $api_base_url ZionPe API base.
+     * @param bool   $force        Skip the cache (settings screen).
+     * @return array { status: on|off|sandbox|missing_key|unavailable|error, message: string }
+     */
+    public static function pwz_remote_status( $site_key, $api_base_url, $force = false ) {
+        $site_key = trim( (string) $site_key );
+        if ( '' === $site_key ) {
+            return array( 'status' => 'missing_key', 'message' => '' );
+        }
+        if ( self::key_is_sandbox( $site_key ) ) {
+            return array( 'status' => 'sandbox', 'message' => '' );
+        }
+        $api_base_url = rtrim( (string) ( $api_base_url ? $api_base_url : 'https://zionpe.com/api' ), '/' );
+        $cache_key    = 'zionpe_pwz_status_' . md5( $site_key . '|' . $api_base_url );
+        if ( ! $force ) {
+            $cached = get_transient( $cache_key );
+            if ( is_array( $cached ) && isset( $cached['status'] ) ) {
+                return $cached;
+            }
+        }
+
+        $response = wp_remote_post(
+            $api_base_url . '/wp/checkout/get-config',
+            array(
+                'timeout' => 5,
+                'headers' => array( 'Content-Type' => 'application/json' ),
+                'body'    => wp_json_encode( array( 'siteKey' => $site_key ) ),
+            )
+        );
+
+        $result = array( 'status' => 'error', 'message' => '' );
+        if ( is_wp_error( $response ) ) {
+            $result['message'] = $response->get_error_message();
+        } else {
+            $body = json_decode( wp_remote_retrieve_body( $response ), true );
+            if ( is_array( $body ) && ! empty( $body['success'] ) ) {
+                if ( isset( $body['payWithZionPe'] ) && is_array( $body['payWithZionPe'] ) ) {
+                    $result['status'] = ! empty( $body['payWithZionPe']['enabled'] ) ? 'on' : 'off';
+                } else {
+                    // ZionPe did not say: treat as not available rather than guess.
+                    $result['status'] = 'unavailable';
+                }
+            } elseif ( is_array( $body ) && isset( $body['message'] ) ) {
+                $result['message'] = sanitize_text_field( (string) $body['message'] );
+            }
+        }
+
+        $ttl = in_array( $result['status'], array( 'on', 'off' ), true ) ? 10 * MINUTE_IN_SECONDS : 5 * MINUTE_IN_SECONDS;
+        set_transient( $cache_key, $result, $ttl );
+        return $result;
+    }
+
+    /** Merchant's own switch in ZionPe settings (on by default). */
+    public static function pwz_setting_on() {
+        return 'no' !== get_option( 'zionpe_pay_with_zionpe', 'yes' );
+    }
+
+    /**
+     * Does the cart or order hold a subscription, a renewal or a payment
+     * method change? Pay with ZionPe never pays those (§13.2 #5: a Pay with
+     * ZionPe card is never a renewal card).
+     *
+     * @param WC_Order|null $order Order on the order-pay page, null for the cart.
+     * @return bool
+     */
+    protected function pwz_is_recurring( $order = null ) {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only check
+        if ( isset( $_GET['change_payment_method'] ) ) {
+            return true;
+        }
+        if ( $order ) {
+            if ( function_exists( 'wcs_order_contains_subscription' ) && wcs_order_contains_subscription( $order, 'any' ) ) {
+                return true;
+            }
+            if ( function_exists( 'wcs_order_contains_renewal' ) && wcs_order_contains_renewal( $order ) ) {
+                return true;
+            }
+            if ( function_exists( 'wcs_is_subscription' ) && wcs_is_subscription( $order ) ) {
+                return true;
+            }
+            return false;
+        }
+        if ( function_exists( 'wcs_cart_contains_subscription' ) && wcs_cart_contains_subscription() ) {
+            return true;
+        }
+        if ( function_exists( 'wcs_cart_contains_renewal' ) && wcs_cart_contains_renewal() ) {
+            return true;
+        }
+        if ( function_exists( 'wcs_cart_contains_resubscribe' ) && wcs_cart_contains_resubscribe() ) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * The order being paid on the order-pay page, or null.
+     *
+     * @return WC_Order|null
+     */
+    protected function pwz_order_pay_order() {
+        if ( ! function_exists( 'is_wc_endpoint_url' ) || ! is_wc_endpoint_url( 'order-pay' ) ) {
+            return null;
+        }
+        global $wp;
+        $order_id = isset( $wp->query_vars['order-pay'] ) ? absint( $wp->query_vars['order-pay'] ) : 0;
+        $order    = $order_id ? wc_get_order( $order_id ) : null;
+        return $order ? $order : null;
+    }
+
+    /**
+     * Rules the shop itself decides, without asking ZionPe: the plugin
+     * switch, a live key, https (the sheet only returns to https on the
+     * shop's own domain), a total above zero, no subscription or renewal.
+     *
+     * @param WC_Order|null $order Order (order-pay or process_payment), null = cart.
+     * @return bool
+     */
+    protected function pwz_local_rules_pass( $order = null ) {
+        if ( 'zionpe' !== $this->id || ! self::pwz_setting_on() || $this->is_sandbox() ) {
+            return false;
+        }
+        if ( 0 !== strpos( wc_get_checkout_url(), 'https://' ) ) {
+            return false;
+        }
+        if ( $order ) {
+            if ( (float) $order->get_total() <= 0 ) {
+                return false;
+            }
+        } else {
+            if ( ! WC()->cart || (float) WC()->cart->get_total( 'edit' ) <= 0 ) {
+                return false;
+            }
+        }
+        return ! $this->pwz_is_recurring( $order );
+    }
+
+    /**
+     * Show the Pay with ZionPe button here?
+     *
+     * @param WC_Order|null $order Order on the order-pay page, null for checkout.
+     * @return bool
+     */
+    public function pwz_button_allowed( $order = null ) {
+        if ( is_add_payment_method_page() ) {
+            return false;
+        }
+        if ( ! $this->pwz_local_rules_pass( $order ) ) {
+            return false;
+        }
+        // ZionPe said "not available" for an intent in this session (for
+        // example the merchant's account cannot take it right now): keep the
+        // normal methods only, for half an hour.
+        if ( WC()->session ) {
+            $refused_at = (int) WC()->session->get( 'zionpe_pwz_unavailable' );
+            if ( $refused_at && ( time() - $refused_at ) < 30 * MINUTE_IN_SECONDS ) {
+                return false;
+            }
+        }
+        $status = self::pwz_remote_status( $this->get_site_key(), $this->get_api_url() );
+        return 'on' === $status['status'];
+    }
+
+    /**
+     * The Z mark (design §26.26), inline, in the button's text colour.
+     *
+     * @param int $px Width in px.
+     * @return string
+     */
+    public static function pwz_mark_svg( $px = 22 ) {
+        $px = (int) $px;
+        $h  = (int) round( $px * 0.88 );
+        return '<svg aria-hidden="true" focusable="false" viewBox="225 258 575 508" width="' . $px . '" height="' . $h . '" fill="currentColor" style="flex-shrink:0;display:block">'
+            . '<path d="M513.68,268.51c-.05.86-2.89,74.72-91.07,164.63h-186.56c69.85-89.6,70.92-160.31,70.92-164.32l206.71-.3h0Z"/>'
+            . '<path d="M781.25,268.51c0,1.02-4.06,106.71-153.87,219.3-176.2,132.44-178.23,262.25-178.23,267.68h-206.71c.41-6.8,8.43-109.6,153.92-219,176.2-132.39,178.23-262.2,178.23-267.68l206.66-.3Z"/>'
+            . '<path d="M787.95,590.86c-70.05,89.75-71.17,160.67-71.17,164.63h-206.71c.3-5.69,5.89-77.67,91.37-164.63h186.51Z"/>'
+            . '</svg>';
+    }
+
+    /**
+     * Button markup for the classic checkout and the order-pay page. Black,
+     * full width, 48px, the Z mark + "Pay with ZionPe", ABOVE the card form
+     * and its Apple Pay / Google Pay (design §26.26).
+     *
+     * @return string
+     */
+    public static function pwz_button_html() {
+        static $styles_printed = false;
+        $out = '';
+        if ( ! $styles_printed ) {
+            $styles_printed = true;
+            $out .= '<style>'
+                . '.zionpe-pwz{margin:0 0 14px}'
+                . '.zionpe-pwz-button{display:flex!important;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;margin:0;padding:0 16px;border:0!important;border-radius:6px!important;background:#000!important;color:#fff!important;font-size:17px;font-weight:600;line-height:1;letter-spacing:0;text-transform:none;cursor:pointer;box-shadow:none!important}'
+                . '.zionpe-pwz-button:hover{background:#1F2937!important}'
+                . '.zionpe-pwz-button:focus-visible{outline:2px solid #9CA3AF;outline-offset:2px}'
+                . '.zionpe-pwz-button[disabled]{opacity:.7;cursor:wait}'
+                . '.zionpe-pwz-or{display:flex;align-items:center;gap:12px;margin:14px 0 0;font-size:12px;color:#6b7280}'
+                . '.zionpe-pwz-or:before,.zionpe-pwz-or:after{content:"";flex:1;height:1px;background:#e5e7eb}'
+                . '</style>';
+        }
+        $out .= '<div class="zionpe-pwz">'
+            . '<button type="button" class="zionpe-pwz-button" data-zionpe-pwz="1" aria-label="' . esc_attr__( 'Pay with ZionPe', 'zionpe-payments' ) . '">'
+            . self::pwz_mark_svg( 22 )
+            . '<span>' . esc_html__( 'Pay with ZionPe', 'zionpe-payments' ) . '</span>'
+            . '</button>'
+            . '<div class="zionpe-pwz-or"><span>' . esc_html__( 'Or pay another way', 'zionpe-payments' ) . '</span></div>'
+            . '</div>';
+        return $out;
+    }
+
+    /**
+     * Pay with ZionPe from process_payment(): get this order's intent (reuse
+     * the one already made for it, or ask create-intent for a new one), then
+     * send the shopper to ZionPe's sheet in the same tab.
+     *
+     * Nothing is recorded here. The order stays pending until the shopper
+     * comes back paid (thank-you page) or ZionPe's settlement callback says so.
+     *
+     * @param WC_Order $order Order.
+     * @return array
+     */
+    protected function process_payment_pwz_flow( $order ) {
+        $not_now = __( 'Pay with ZionPe is not available for this order. Please pay another way.', 'zionpe-payments' );
+
+        if ( ! $this->pwz_local_rules_pass( $order ) ) {
+            wc_add_notice( $not_now, 'error' );
+            return array( 'result' => 'failure' );
+        }
+
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified by WooCommerce
+        $from_order_pay = isset( $_POST['woocommerce_pay'] );
+        $return_url     = $this->get_return_url( $order );
+        $back_base      = $from_order_pay ? $order->get_checkout_payment_url() : wc_get_checkout_url();
+        $back_url       = add_query_arg(
+            array(
+                'zionpe_pwz_order' => $order->get_id(),
+                'zionpe_pwz_key'   => $order->get_order_key(),
+            ),
+            $back_base
+        );
+        if ( 0 !== strpos( $return_url, 'https://' ) || 0 !== strpos( $back_url, 'https://' ) ) {
+            wc_add_notice( $not_now, 'error' );
+            return array( 'result' => 'failure' );
+        }
+
+        // Reuse this order's intent when nothing about the amount changed. A
+        // released intent was cancelled by ZionPe, so its meta is gone (see
+        // handle_pwz_back() and the settlement callback) and a fresh one is made.
+        $amount   = (float) $order->get_total();
+        $currency = $order->get_currency();
+        $saved    = $order->get_meta( self::PWZ_META );
+        $saved    = is_array( $saved ) ? $saved : array();
+        $sheet    = '';
+        // The sheet lets only the intent's customer email pay, so a changed
+        // email needs a fresh intent too.
+        $email = strtolower( trim( (string) $order->get_billing_email() ) );
+        if ( ! empty( $saved['sheet_url'] ) && isset( $saved['amount'], $saved['currency'], $saved['email'] )
+            && abs( (float) $saved['amount'] - $amount ) < 0.005 && $saved['currency'] === $currency
+            && $saved['email'] === $email ) {
+            $sheet = (string) $saved['sheet_url'];
+        }
+
+        if ( '' === $sheet ) {
+            // Card only: the sheet pays by card, and an intent that cannot
+            // take a card is never offered Pay with ZionPe. Never
+            // setupFutureUsage: a Pay with ZionPe card is never a renewal card.
+            $data = $this->create_order_intent( $order, array( 'card' ) );
+            if ( is_wp_error( $data ) ) {
+                wc_add_notice( $data->get_error_message(), 'error' );
+                return array( 'result' => 'failure' );
+            }
+            $pwz = isset( $data['pay_with_zionpe'] ) && is_array( $data['pay_with_zionpe'] ) ? $data['pay_with_zionpe'] : array();
+            $candidate = ! empty( $pwz['available'] ) && ! empty( $pwz['sheet_url'] ) ? (string) $pwz['sheet_url'] : '';
+            if ( '' === $candidate || ! $this->pwz_sheet_url_ok( $candidate ) ) {
+                // Hide the button for this session and let the shopper pay
+                // with everything else; the order stays pending.
+                if ( WC()->session ) {
+                    WC()->session->set( 'zionpe_pwz_unavailable', time() );
+                    WC()->session->set( 'refresh_totals', true );
+                }
+                $this->log( 'Pay with ZionPe not available for order ' . $order->get_id() );
+                wc_add_notice( $not_now, 'error' );
+                return array(
+                    'result'                 => 'failure',
+                    'zionpe_pwz_unavailable' => 'yes',
+                );
+            }
+            $sheet = $candidate;
+            $order->update_meta_data(
+                self::PWZ_META,
+                array(
+                    'id'        => isset( $data['paymentIntentId'] ) ? sanitize_text_field( (string) $data['paymentIntentId'] ) : $this->pwz_intent_from_sheet( $sheet ),
+                    'sheet_url' => $sheet,
+                    'amount'    => $amount,
+                    'currency'  => $currency,
+                    'email'     => $email,
+                    'created'   => time(),
+                )
+            );
+            $order->save();
+        }
+
+        // The fragment never reaches a server log; return/back ride in it.
+        $redirect = $sheet
+            . '&return=' . rawurlencode( $return_url )
+            . '&back=' . rawurlencode( $back_url );
+
+        return array(
+            'result'   => 'success',
+            'redirect' => $redirect,
+        );
+    }
+
+    /**
+     * The sheet must be ZionPe's own page on the same host as the API.
+     *
+     * @param string $url sheet_url from create-intent.
+     * @return bool
+     */
+    protected function pwz_sheet_url_ok( $url ) {
+        $sheet_host = wp_parse_url( $url, PHP_URL_HOST );
+        $api_host   = wp_parse_url( $this->get_api_url(), PHP_URL_HOST );
+        if ( 0 !== strpos( $url, 'https://' ) || ! $sheet_host || ! $api_host || false === strpos( $url, '#' ) ) {
+            return false;
+        }
+        $sheet_host = preg_replace( '/^www\./', '', strtolower( $sheet_host ) );
+        $api_host   = preg_replace( '/^www\./', '', strtolower( $api_host ) );
+        return $sheet_host === $api_host;
+    }
+
+    /**
+     * The PaymentIntent id inside a sheet URL (#pi=…).
+     *
+     * @param string $url Sheet URL.
+     * @return string
+     */
+    protected function pwz_intent_from_sheet( $url ) {
+        $fragment = (string) wp_parse_url( $url, PHP_URL_FRAGMENT );
+        $params   = array();
+        parse_str( $fragment, $params );
+        return isset( $params['pi'] ) ? sanitize_text_field( (string) $params['pi'] ) : '';
+    }
+
+    /**
+     * The shopper came back from the sheet without paying ("Back to the
+     * store"). back carries the order id + key; the sheet adds zionpe_pwz.
+     *
+     * cancelled: nothing changes, the order stays pending and the intent can
+     * be reused. released: ZionPe cancelled the intent after a refused try, so
+     * forget it (the next try makes a fresh one) and say so, calmly, once.
+     * Hooked on template_redirect from the main plugin file.
+     */
+    public static function handle_pwz_back() {
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- the order key is the proof, like WooCommerce's own order links
+        if ( ! isset( $_GET['zionpe_pwz'], $_GET['zionpe_pwz_order'], $_GET['zionpe_pwz_key'] ) ) {
+            return;
+        }
+        $state    = sanitize_key( wp_unslash( $_GET['zionpe_pwz'] ) );
+        $order_id = absint( $_GET['zionpe_pwz_order'] );
+        $key      = sanitize_text_field( wp_unslash( $_GET['zionpe_pwz_key'] ) );
+        // phpcs:enable
+        $order = $order_id && function_exists( 'wc_get_order' ) ? wc_get_order( $order_id ) : null;
+
+        if ( $order && hash_equals( (string) $order->get_order_key(), $key )
+            && 0 === strpos( (string) $order->get_payment_method(), 'zionpe' ) && ! $order->is_paid() ) {
+            if ( 'released' === $state ) {
+                $order->delete_meta_data( self::PWZ_META );
+                $order->add_order_note( __( 'Pay with ZionPe did not go through and the payment was released. Nothing was taken. The order is still waiting for payment.', 'zionpe-payments' ) );
+                $order->save();
+                if ( function_exists( 'wc_add_notice' ) ) {
+                    wc_add_notice( __( 'Pay with ZionPe did not go through. Nothing was taken. You can pay another way.', 'zionpe-payments' ), 'notice' );
+                }
+            }
+        }
+
+        // Drop our parameters so a refresh does not repeat anything.
+        $scheme  = is_ssl() ? 'https://' : 'http://';
+        $host    = isset( $_SERVER['HTTP_HOST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) : '';
+        $uri     = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '/';
+        $clean   = remove_query_arg( array( 'zionpe_pwz', 'zionpe_pwz_order', 'zionpe_pwz_key' ), $scheme . $host . $uri );
+        wp_safe_redirect( $clean );
+        exit;
+    }
+
+    /**
+     * create-intent for an existing order, server to server. Shared by the
+     * redirect flow (Pay by Bank and friends) and Pay with ZionPe, so there is
+     * one way an order gets its PaymentIntent.
+     *
+     * @param WC_Order $order Order.
+     * @param array    $types paymentMethodTypes.
+     * @return array|WP_Error create-intent response.
+     */
+    protected function create_order_intent( $order, $types ) {
+        $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/create-intent';
+
+        // Redirect rails (Pay by Bank and friends) hand the shopper to their
+        // bank, and the bank returns little or nothing about them. Stamp who
+        // the order belongs to onto the intent here, server-side, so the
+        // merchant's ZionPe dashboard can always show the buyer — the browser
+        // is never the only place this exists.
+        $customer_name = trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() );
+        $body = wp_json_encode( array(
+            'siteKey'             => $this->site_key,
+            'amount'              => (float) $order->get_total(),
+            'currency'            => $order->get_currency(),
+            'description'         => 'WooCommerce Order #' . $order->get_id(),
+            'siteUrl'             => get_site_url(),
+            'customerEmail'       => $order->get_billing_email(),
+            'customerName'        => $customer_name,
+            'orderId'             => $order->get_id(),
+            'orderKey'            => $order->get_order_key(),
+            'paymentMethodTypes'  => $types,
+            'metadata'            => array(
+                'customer_name'    => $customer_name,
+                'customer_phone'   => (string) $order->get_billing_phone(),
+                'billing_city'     => (string) $order->get_billing_city(),
+                'billing_postcode' => (string) $order->get_billing_postcode(),
+                'billing_country'  => (string) $order->get_billing_country(),
+            ),
+        ) );
+
+        $response = wp_remote_post( $url, array(
+            'timeout' => 30,
+            'headers' => array( 'Content-Type' => 'application/json' ),
+            'body'    => $body,
+        ) );
+
+        if ( is_wp_error( $response ) ) {
+            return new WP_Error( 'zionpe_api_error', __( 'Unable to start the payment. Please try again.', 'zionpe-payments' ) );
+        }
+
+        $data = json_decode( wp_remote_retrieve_body( $response ), true );
+        if ( empty( $data['success'] ) || empty( $data['clientSecret'] ) ) {
+            $msg = isset( $data['message'] ) ? $data['message'] : __( 'Unable to start the payment.', 'zionpe-payments' );
+            return new WP_Error( 'zionpe_intent_failed', $msg );
+        }
+        return $data;
+    }
+
     /**
      * Payment form on checkout page
      */
@@ -1262,6 +1726,15 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         // swap the live key back in would otherwise have a shop that takes
         // orders and never takes money, and nothing on the page would say so.
         echo self::sandbox_notice_html( $this->is_sandbox() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from literals below
+
+        // Pay with ZionPe first, above the card form and its Apple Pay /
+        // Google Pay (design §26.26). Only on the main gateway: the return
+        // handler records 'zionpe' orders.
+        $pwz_order = $this->pwz_order_pay_order();
+        if ( $this->pwz_button_allowed( $pwz_order ) ) {
+            echo self::pwz_button_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from literals and esc_* above
+            echo '<input type="hidden" name="zionpe_pwz_flow" id="zionpe_pwz_flow" value="" />';
+        }
 
         $container_id = $this->get_element_container_id();
         $intent_name  = $this->get_intent_input_name();
@@ -1321,6 +1794,8 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             return;
         }
         if ( $is_order_pay && ! isset( $_GET['zionpe_redirect'] ) ) {
+            // The order-pay page only needs the Pay with ZionPe button script.
+            $this->enqueue_pwz_script();
             return;
         }
 
@@ -1428,7 +1903,28 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             )
         );
         
+        $this->enqueue_pwz_script( array( 'jquery', 'zionpe-wc-checkout' ) );
+
         $this->log( 'Payment scripts enqueued' );
+    }
+
+    /**
+     * The small Pay with ZionPe script (classic checkout + order-pay). It does
+     * nothing on a page without the button, so the cheap checks are enough.
+     *
+     * @param array $deps Script dependencies.
+     */
+    protected function enqueue_pwz_script( $deps = array( 'jquery' ) ) {
+        if ( 'zionpe' !== $this->id || 'yes' !== $this->enabled || ! self::pwz_setting_on() || $this->is_sandbox() ) {
+            return;
+        }
+        wp_enqueue_script(
+            'zionpe-pwz',
+            ZIONPE_PAYMENTS_PLUGIN_URL . 'assets/js/zionpe-pwz.js',
+            $deps,
+            ZIONPE_PAYMENTS_VERSION,
+            true
+        );
     }
 
     /**
@@ -1439,6 +1935,10 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified by WooCommerce
         $redirect_flow = isset( $_POST['zionpe_redirect_flow'] ) ? sanitize_text_field( wp_unslash( $_POST['zionpe_redirect_flow'] ) ) : '';
         if ( '1' === $redirect_flow ) {
+            return true;
+        }
+        // Pay with ZionPe: the intent is made after the order exists.
+        if ( $this->is_pwz_request() ) {
             return true;
         }
         $intent_field      = $this->get_intent_input_name();
@@ -1453,6 +1953,18 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Did the shopper press Pay with ZionPe? (classic + order-pay: hidden
+     * field; Blocks: paymentMethodData, which WooCommerce puts in $_POST.)
+     *
+     * @return bool
+     */
+    protected function is_pwz_request() {
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified by WooCommerce
+        $flag = isset( $_POST['zionpe_pwz_flow'] ) ? sanitize_text_field( wp_unslash( $_POST['zionpe_pwz_flow'] ) ) : '';
+        return 'zionpe' === $this->id && '1' === $flag;
     }
 
     /**
@@ -1477,6 +1989,12 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         if ( empty( $payment_intent_id ) && isset( $_POST['zionpe_payment_intent_id'] ) ) {
             // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce verified by WooCommerce
             $payment_intent_id = sanitize_text_field( wp_unslash( $_POST['zionpe_payment_intent_id'] ) );
+        }
+
+        // Pay with ZionPe: the order exists now, so get its intent and send
+        // the shopper to ZionPe's sheet. The thank-you page records it.
+        if ( $this->is_pwz_request() ) {
+            return $this->process_payment_pwz_flow( $order );
         }
 
         // Pay by Bank (and other redirect) flow: create PaymentIntent with order_id and redirect to bank
@@ -1607,53 +2125,11 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
      * @return array
      */
     private function process_payment_redirect_flow( $order ) {
-        $amount = (float) $order->get_total();
-        $currency = $order->get_currency();
-        $site_url = get_site_url();
-        $customer_email = $order->get_billing_email();
-
-        $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/create-intent';
-
-        // Redirect rails (Pay by Bank and friends) hand the shopper to their
-        // bank, and the bank returns little or nothing about them. Stamp who
-        // the order belongs to onto the intent here, server-side, so the
-        // merchant's ZionPe dashboard can always show the buyer — the browser
-        // is never the only place this exists.
-        $customer_name = trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() );
-        $body = wp_json_encode( array(
-            'siteKey'             => $this->site_key,
-            'amount'              => $amount,
-            'currency'            => $currency,
-            'description'         => 'WooCommerce Order #' . $order->get_id(),
-            'siteUrl'             => $site_url,
-            'customerEmail'       => $customer_email,
-            'customerName'        => $customer_name,
-            'orderId'             => $order->get_id(),
-            'orderKey'            => $order->get_order_key(),
-            'paymentMethodTypes'   => $this->get_enabled_payment_method_types(),
-            'metadata'            => array(
-                'customer_name'    => $customer_name,
-                'customer_phone'   => (string) $order->get_billing_phone(),
-                'billing_city'     => (string) $order->get_billing_city(),
-                'billing_postcode' => (string) $order->get_billing_postcode(),
-                'billing_country'  => (string) $order->get_billing_country(),
-            ),
-        ) );
-
-        $response = wp_remote_post( $url, array(
-            'timeout' => 30,
-            'headers' => array( 'Content-Type' => 'application/json' ),
-            'body'    => $body,
-        ) );
-
-        if ( is_wp_error( $response ) ) {
-            wc_add_notice( __( 'Unable to start bank payment. Please try again.', 'zionpe-payments' ), 'error' );
-            return array( 'result' => 'failure' );
-        }
-
-        $data = json_decode( wp_remote_retrieve_body( $response ), true );
-        if ( empty( $data['success'] ) || empty( $data['clientSecret'] ) ) {
-            $msg = isset( $data['message'] ) ? $data['message'] : __( 'Unable to start bank payment.', 'zionpe-payments' );
+        $data = $this->create_order_intent( $order, $this->get_enabled_payment_method_types() );
+        if ( is_wp_error( $data ) ) {
+            $msg = 'zionpe_api_error' === $data->get_error_code()
+                ? __( 'Unable to start bank payment. Please try again.', 'zionpe-payments' )
+                : $data->get_error_message();
             wc_add_notice( $msg, 'error' );
             return array( 'result' => 'failure' );
         }
@@ -1738,15 +2214,24 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             $order->save();
             return;
         }
+        // Pay with ZionPe comes back here too (§13.2 #4). ZionPe says so in
+        // verify-payment; its card belongs to the shopper's ZionPe account and
+        // is never kept by this store (paymentMethodId is null for it).
+        $is_pwz = is_array( $verify_result ) && ! empty( $verify_result['payWithZionPe'] );
         $order->payment_complete( $payment_intent );
         $order->add_order_note(
             sprintf(
                 /* translators: %s: Stripe Payment Intent ID */
-                __( 'ZionPe Pay by Bank payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
+                $is_pwz
+                    ? __( 'ZionPe payment completed with Pay with ZionPe. Payment Intent ID: %s', 'zionpe-payments' )
+                    : __( 'ZionPe Pay by Bank payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
                 $payment_intent
             )
         );
         $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent );
+        if ( $is_pwz ) {
+            $order->update_meta_data( '_zionpe_pay_with_zionpe', 'yes' );
+        }
         $order->save();
     }
 
@@ -1802,7 +2287,10 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             return new WP_Error( 'zionpe_verification_failed', $message );
         }
 
-        return true;
+        // The verified answer (truthy), so callers can read payWithZionPe.
+        // Nothing here stores paymentMethodId: this plugin never saves cards,
+        // and a Pay with ZionPe card must never be saved (§13.2 #5).
+        return $body;
     }
 
     /**
@@ -1952,6 +2440,25 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
             case 'failed':
             case 'canceled':
+                // A Pay with ZionPe intent that ZionPe released after a refused
+                // try is cancelled, but the order is not lost: the shopper can
+                // pay another way, so it stays pending and the next Pay with
+                // ZionPe try makes a fresh intent.
+                $pwz = $order->get_meta( self::PWZ_META );
+                if ( 'canceled' === $status && is_array( $pwz ) && ! empty( $pwz['id'] ) && $intent === $pwz['id'] ) {
+                    if ( ! $order->is_paid() ) {
+                        $order->delete_meta_data( self::PWZ_META );
+                        $order->add_order_note(
+                            sprintf(
+                                /* translators: %s: payment intent id */
+                                __( 'Pay with ZionPe did not go through and its payment was released. Nothing was taken; the order is still waiting for payment. Payment Intent: %s', 'zionpe-payments' ),
+                                $intent
+                            )
+                        );
+                        $order->save();
+                    }
+                    break;
+                }
                 if ( ! $order->is_paid() ) {
                     $order->update_status(
                         'failed',

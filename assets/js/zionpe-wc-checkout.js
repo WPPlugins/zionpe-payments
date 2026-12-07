@@ -700,6 +700,12 @@
     handleSubmit: function(e) {
       var self = this;
 
+      // Pay with ZionPe: WooCommerce creates the order and the gateway sends
+      // the shopper to ZionPe's sheet. The card form is not used.
+      if (this.activeGateway === 'zionpe' && $('#zionpe_pwz_flow').val() === '1') {
+        return true;
+      }
+
       if (this.paymentConfirmed && this.paymentIntentId) {
         console.log('[ZionPe] Payment confirmed, submitting form');
         return true;

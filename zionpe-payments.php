@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.24.2
+ * Version: 1.25.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.24.2' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.25.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -50,6 +50,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         const OPTION_RETURN_URL = 'zionpe_return_url';
         const OPTION_SUCCESS_MESSAGE = 'zionpe_success_message';
         const OPTION_AUTO_UPDATE = 'zionpe_auto_update';
+        const OPTION_PAY_WITH_ZIONPE = 'zionpe_pay_with_zionpe';
 
         /**
          * Get single instance
@@ -192,11 +193,29 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 'default' => 'yes',
             ));
 
+            register_setting( self::OPTION_GROUP, self::OPTION_PAY_WITH_ZIONPE, array(
+                'type' => 'string',
+                'sanitize_callback' => array( $this, 'sanitize_yes_no' ),
+                'default' => 'yes',
+            ));
+
             register_setting( self::OPTION_GROUP, self::OPTION_SUCCESS_MESSAGE, array(
                 'type' => 'string',
                 'sanitize_callback' => 'sanitize_textarea_field',
                 'default' => 'Thank you for your payment! Your transaction has been completed successfully.',
             ));
+        }
+
+        /**
+         * The Pay with ZionPe Z mark for the settings screen (no WooCommerce
+         * needed to draw it).
+         */
+        public static function pwz_mark_svg_admin() {
+            return '<svg aria-hidden="true" focusable="false" viewBox="225 258 575 508" width="22" height="19" fill="currentColor">'
+                . '<path d="M513.68,268.51c-.05.86-2.89,74.72-91.07,164.63h-186.56c69.85-89.6,70.92-160.31,70.92-164.32l206.71-.3h0Z"/>'
+                . '<path d="M781.25,268.51c0,1.02-4.06,106.71-153.87,219.3-176.2,132.44-178.23,262.25-178.23,267.68h-206.71c.41-6.8,8.43-109.6,153.92-219,176.2-132.39,178.23-262.2,178.23-267.68l206.66-.3Z"/>'
+                . '<path d="M787.95,590.86c-70.05,89.75-71.17,160.67-71.17,164.63h-206.71c.3-5.69,5.89-77.67,91.37-164.63h186.51Z"/>'
+                . '</svg>';
         }
 
         /**
@@ -1531,7 +1550,66 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                             </tr>
                         </table>
                     </div>
+
+                    <!-- Pay with ZionPe (1.25.0) -->
+                    <?php
+                    $pwz_on     = 'no' !== get_option( self::OPTION_PAY_WITH_ZIONPE, 'yes' );
+                    $pwz_status = class_exists( 'Zionpe_WC_Gateway' )
+                        ? Zionpe_WC_Gateway::pwz_remote_status( $api_key, $api_base_url, true )
+                        : array( 'status' => 'error', 'message' => '' );
+                    switch ( $pwz_status['status'] ) {
+                        case 'on':
+                            $pwz_line  = __( 'On for your account', 'zionpe-payments' );
+                            $pwz_color = '#15803d';
+                            break;
+                        case 'off':
+                            $pwz_line  = __( 'Turned off in your ZionPe dashboard', 'zionpe-payments' );
+                            $pwz_color = '#92400e';
+                            break;
+                        case 'sandbox':
+                        case 'missing_key':
+                            $pwz_line  = __( 'Needs a live Site Key', 'zionpe-payments' );
+                            $pwz_color = '#92400e';
+                            break;
+                        case 'unavailable':
+                            $pwz_line  = __( 'Not available for your account yet', 'zionpe-payments' );
+                            $pwz_color = '#6b7280';
+                            break;
+                        default:
+                            $pwz_line  = __( 'Could not check with ZionPe right now', 'zionpe-payments' )
+                                . ( '' !== $pwz_status['message'] ? ': ' . $pwz_status['message'] : '' );
+                            $pwz_color = '#6b7280';
+                    }
+                    ?>
+                    <div class="zionpe-card">
+                        <h2 style="display:flex;align-items:center;gap:8px;">
+                            <span style="color:#111827;display:inline-flex;"><?php echo Zionpe_Payments::pwz_mark_svg_admin(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- static SVG ?></span>
+                            <?php esc_html_e( 'Pay with ZionPe', 'zionpe-payments' ); ?>
+                        </h2>
+                        <table class="form-table">
+                            <tr>
+                                <th scope="row"><?php esc_html_e( 'Pay with ZionPe', 'zionpe-payments' ); ?></th>
+                                <td>
+                                    <input type="hidden" name="<?php echo esc_attr( self::OPTION_PAY_WITH_ZIONPE ); ?>" value="no" />
+                                    <label class="zionpe-toggle">
+                                        <input type="checkbox" name="<?php echo esc_attr( self::OPTION_PAY_WITH_ZIONPE ); ?>" value="yes" <?php checked( $pwz_on ); ?> />
+                                        <span class="zionpe-toggle-slider"></span>
+                                    </label>
+                                    <span class="zionpe-toggle-label">
+                                        <?php esc_html_e( 'Show the Pay with ZionPe button at checkout', 'zionpe-payments' ); ?>
+                                    </span>
+                                    <p class="description"><?php esc_html_e( 'Shoppers who saved a card with ZionPe pay in one tap. Their bank approves every payment.', 'zionpe-payments' ); ?></p>
+                                    <p class="description" style="margin-top:8px;">
+                                        <strong><?php esc_html_e( 'Status:', 'zionpe-payments' ); ?></strong>
+                                        <span style="color:<?php echo esc_attr( $pwz_color ); ?>;font-weight:600;"><?php echo esc_html( $pwz_line ); ?></span>
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
                     <?php else : ?>
+                    <?php // Keep the Pay with ZionPe choice when the form is saved without WooCommerce. ?>
+                    <input type="hidden" name="<?php echo esc_attr( self::OPTION_PAY_WITH_ZIONPE ); ?>" value="<?php echo esc_attr( 'no' === get_option( self::OPTION_PAY_WITH_ZIONPE, 'yes' ) ? 'no' : 'yes' ); ?>" />
                     <div class="zionpe-card zionpe-card-disabled">
                         <h2>
                             <span class="dashicons dashicons-cart"></span>
@@ -2313,6 +2391,12 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                 require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-wc-gateway.php';
             }
 
+
+            // Pay with ZionPe: the shopper came back from ZionPe's sheet
+            // without paying (cancelled, or released after a refused try).
+            if ( class_exists( 'Zionpe_WC_Gateway' ) && method_exists( 'Zionpe_WC_Gateway', 'handle_pwz_back' ) ) {
+                add_action( 'template_redirect', array( 'Zionpe_WC_Gateway', 'handle_pwz_back' ), 5 );
+            }
 
             // Apple Pay / Google Pay express buttons on cart + checkout.
             if ( file_exists( ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-express-checkout.php' ) ) {

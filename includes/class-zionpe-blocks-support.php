@@ -160,6 +160,14 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
                 'applePay'  => ( $this->gateway && $this->gateway->is_wallet_enabled( 'apple_pay' ) ) ? 'auto' : 'never',
                 'googlePay' => ( $this->gateway && $this->gateway->is_wallet_enabled( 'google_pay' ) ) ? 'auto' : 'never',
             ),
+            // Pay with ZionPe button above the card form (1.25.0). Same rule as
+            // the classic checkout: main row only, plugin switch on, ZionPe
+            // says on, live key, total above zero, no subscription.
+            'pay_with_zionpe'              => ( 'zionpe' === $this->gateway_id && $this->gateway
+                && method_exists( $this->gateway, 'pwz_button_allowed' )
+                && WC()->cart && $this->gateway->pwz_button_allowed( null ) ),
+            'pay_with_zionpe_label'        => __( 'Pay with ZionPe', 'zionpe-payments' ),
+            'pay_with_zionpe_or'           => __( 'Or pay another way', 'zionpe-payments' ),
         );
     }
 }
