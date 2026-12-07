@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.25.1
+Stable tag: 1.26.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,12 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.26.0 =
+* NEW: Pay with ZionPe on product pages (under Add to cart) and on the cart page (classic cart and the Cart block). The customer gives their email and delivery address in a panel on your store, sees delivery and tax as at checkout, then pays with their saved card; their bank approves every payment.
+* The order is created by WooCommerce checkout itself, so every detail is saved on it: email, phone, delivery address, delivery method, order note, coupons and tax, with stock held while they pay. After the payment the billing address their bank checked is written on the order.
+* On by default. Turn it off under ZionPe settings, Pay with ZionPe, Product and cart pages. After the update you are asked once, with a preview of your own product, whether to keep it on.
+* Apple Pay / Google Pay from a product page now uses the same WooCommerce checkout order and keeps the customer's cart exactly as it was, including chosen delivery and saved cart; products with options send every option.
 
 = 1.25.1 =
 * FIXED: Apple Pay / Google Pay from a product page now saves the customer's name, email, phone and delivery address on the order, and works out tax for that address. Before, these orders had no address.

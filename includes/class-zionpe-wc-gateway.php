@@ -156,7 +156,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         return 'zionpe' === $this->id ? 'zionpe_payment_intent_id' : 'zionpe_payment_intent_id_' . $this->id;
     }
 
-    protected function get_api_url() {
+    public function get_api_url() {
         // First check gateway settings
         $gateway_url = $this->get_option( 'api_base_url', '' );
         if ( ! empty( $gateway_url ) ) {
@@ -195,7 +195,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     /**
      * Get Site Key from various sources
      */
-    protected function get_site_key() {
+    public function get_site_key() {
         // First check gateway settings
         $gateway_key = $this->get_option( 'site_key', '' );
         if ( ! empty( $gateway_key ) ) {
@@ -1497,18 +1497,42 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
      * @return array
      */
     protected function process_payment_pwz_flow( $order ) {
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified by WooCommerce
+        $from_order_pay = isset( $_POST['woocommerce_pay'] );
+        $back_base      = $from_order_pay ? $order->get_checkout_payment_url() : wc_get_checkout_url();
+        $redirect       = $this->pwz_sheet_redirect( $order, $back_base );
+        if ( is_wp_error( $redirect ) ) {
+            wc_add_notice( $redirect->get_error_message(), 'error' );
+            $out = array( 'result' => 'failure' );
+            if ( 'zionpe_pwz_unavailable' === $redirect->get_error_code() ) {
+                $out['zionpe_pwz_unavailable'] = 'yes';
+            }
+            return $out;
+        }
+        return array(
+            'result'   => 'success',
+            'redirect' => $redirect,
+        );
+    }
+
+    /**
+     * The URL of ZionPe's sheet for this order, with return / back in the
+     * fragment. Shared by checkout, order-pay and the product / cart page
+     * (1.26.0), so there is one way an order reaches the sheet.
+     *
+     * @param WC_Order $order     Order.
+     * @param string   $back_base Page "Back to the store" returns to.
+     * @return string|WP_Error
+     */
+    public function pwz_sheet_redirect( $order, $back_base ) {
         $not_now = __( 'Pay with ZionPe is not available for this order. Please pay another way.', 'zionpe-payments' );
 
         if ( ! $this->pwz_local_rules_pass( $order ) ) {
-            wc_add_notice( $not_now, 'error' );
-            return array( 'result' => 'failure' );
+            return new WP_Error( 'zionpe_pwz_rules', $not_now );
         }
 
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified by WooCommerce
-        $from_order_pay = isset( $_POST['woocommerce_pay'] );
-        $return_url     = $this->get_return_url( $order );
-        $back_base      = $from_order_pay ? $order->get_checkout_payment_url() : wc_get_checkout_url();
-        $back_url       = add_query_arg(
+        $return_url = $this->get_return_url( $order );
+        $back_url   = add_query_arg(
             array(
                 'zionpe_pwz_order' => $order->get_id(),
                 'zionpe_pwz_key'   => $order->get_order_key(),
@@ -1516,8 +1540,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             $back_base
         );
         if ( 0 !== strpos( $return_url, 'https://' ) || 0 !== strpos( $back_url, 'https://' ) ) {
-            wc_add_notice( $not_now, 'error' );
-            return array( 'result' => 'failure' );
+            return new WP_Error( 'zionpe_pwz_rules', $not_now );
         }
 
         // Reuse this order's intent when nothing about the amount changed. A
@@ -1543,8 +1566,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             // setupFutureUsage: a Pay with ZionPe card is never a renewal card.
             $data = $this->create_order_intent( $order, array( 'card' ) );
             if ( is_wp_error( $data ) ) {
-                wc_add_notice( $data->get_error_message(), 'error' );
-                return array( 'result' => 'failure' );
+                return $data;
             }
             $pwz = isset( $data['pay_with_zionpe'] ) && is_array( $data['pay_with_zionpe'] ) ? $data['pay_with_zionpe'] : array();
             $candidate = ! empty( $pwz['available'] ) && ! empty( $pwz['sheet_url'] ) ? (string) $pwz['sheet_url'] : '';
@@ -1556,11 +1578,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
                     WC()->session->set( 'refresh_totals', true );
                 }
                 $this->log( 'Pay with ZionPe not available for order ' . $order->get_id() );
-                wc_add_notice( $not_now, 'error' );
-                return array(
-                    'result'                 => 'failure',
-                    'zionpe_pwz_unavailable' => 'yes',
-                );
+                return new WP_Error( 'zionpe_pwz_unavailable', $not_now );
             }
             $sheet = $candidate;
             $order->update_meta_data(
@@ -1578,14 +1596,9 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         }
 
         // The fragment never reaches a server log; return/back ride in it.
-        $redirect = $sheet
+        return $sheet
             . '&return=' . rawurlencode( $return_url )
             . '&back=' . rawurlencode( $back_url );
-
-        return array(
-            'result'   => 'success',
-            'redirect' => $redirect,
-        );
     }
 
     /**
@@ -1619,6 +1632,54 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Pay with ZionPe (1.26.0): write the billing address the shopper's bank
+     * checked for this payment on the order. verify-payment answers it as
+     * billingAddress for a signed Pay with ZionPe payment (the card's
+     * billing_details); the shopper's email and phone stay as they gave them.
+     *
+     * @param WC_Order $order    Order.
+     * @param mixed    $verified verify-payment answer.
+     */
+    protected function pwz_write_bank_billing_address( $order, $verified ) {
+        if ( ! is_array( $verified ) || empty( $verified['billingAddress'] ) || ! is_array( $verified['billingAddress'] ) ) {
+            return;
+        }
+        $a       = $verified['billingAddress'];
+        $country = isset( $a['country'] ) ? strtoupper( sanitize_text_field( (string) $a['country'] ) ) : '';
+        $line1   = isset( $a['line1'] ) ? sanitize_text_field( (string) $a['line1'] ) : '';
+        if ( '' === $country || '' === $line1 ) {
+            return;
+        }
+        $name  = isset( $a['name'] ) ? trim( sanitize_text_field( (string) $a['name'] ) ) : '';
+        $parts = '' !== $name ? preg_split( '/\s+/', $name, 2 ) : array();
+        $state = isset( $a['state'] ) ? sanitize_text_field( (string) $a['state'] ) : '';
+        // Same state rule as WooCommerce checkout: a name becomes its code.
+        $states = WC()->countries ? WC()->countries->get_states( $country ) : array();
+        if ( '' !== $state && is_array( $states ) && ! empty( $states ) ) {
+            $by_name = array_change_key_case( array_flip( array_map( 'wc_strtoupper', $states ) ), CASE_UPPER );
+            $upper   = wc_strtoupper( $state );
+            if ( isset( $by_name[ $upper ] ) ) {
+                $state = $by_name[ $upper ];
+            } elseif ( isset( $states[ $upper ] ) ) {
+                $state = $upper;
+            }
+        }
+        $postcode = isset( $a['postal_code'] ) ? wc_format_postcode( sanitize_text_field( (string) $a['postal_code'] ), $country ) : '';
+
+        if ( ! empty( $parts[0] ) ) {
+            $order->set_billing_first_name( $parts[0] );
+            $order->set_billing_last_name( isset( $parts[1] ) ? $parts[1] : '' );
+        }
+        $order->set_billing_address_1( $line1 );
+        $order->set_billing_address_2( isset( $a['line2'] ) ? sanitize_text_field( (string) $a['line2'] ) : '' );
+        $order->set_billing_city( isset( $a['city'] ) ? sanitize_text_field( (string) $a['city'] ) : '' );
+        $order->set_billing_state( $state );
+        $order->set_billing_postcode( $postcode );
+        $order->set_billing_country( $country );
+        $order->add_order_note( __( 'Billing address from the card the bank approved (Pay with ZionPe).', 'zionpe-payments' ) );
+    }
+
+    /**
      * The shopper came back from the sheet without paying ("Back to the
      * store"). back carries the order id + key; the sheet adds zionpe_pwz.
      *
@@ -1640,7 +1701,25 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
         if ( $order && hash_equals( (string) $order->get_order_key(), $key )
             && 0 === strpos( (string) $order->get_payment_method(), 'zionpe' ) && ! $order->is_paid() ) {
-            if ( 'released' === $state ) {
+            // An order made on a product or cart page (1.26.0) exists only for
+            // this try: going back cancels it, so its held stock is released and
+            // no pending orders pile up. A later payment of it still completes it
+            // (WooCommerce takes payment on a cancelled order).
+            $from_page = (string) $order->get_meta( '_zionpe_page_source' );
+            if ( in_array( $from_page, array( 'product', 'cart' ), true ) && in_array( $state, array( 'cancelled', 'released' ), true ) ) {
+                if ( 'released' === $state ) {
+                    $order->delete_meta_data( self::PWZ_META );
+                }
+                $order->update_status(
+                    'cancelled',
+                    'released' === $state
+                        ? __( 'Pay with ZionPe did not go through and the payment was released. Nothing was taken. The customer went back to the store.', 'zionpe-payments' )
+                        : __( 'The customer went back to the store from Pay with ZionPe without paying. Nothing was taken.', 'zionpe-payments' )
+                );
+                if ( 'released' === $state && function_exists( 'wc_add_notice' ) ) {
+                    wc_add_notice( __( 'Pay with ZionPe did not go through. Nothing was taken. You can pay another way.', 'zionpe-payments' ), 'notice' );
+                }
+            } elseif ( 'released' === $state ) {
                 $order->delete_meta_data( self::PWZ_META );
                 $order->add_order_note( __( 'Pay with ZionPe did not go through and the payment was released. Nothing was taken. The order is still waiting for payment.', 'zionpe-payments' ) );
                 $order->save();
@@ -2232,6 +2311,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent );
         if ( $is_pwz ) {
             $order->update_meta_data( '_zionpe_pay_with_zionpe', 'yes' );
+            $this->pwz_write_bank_billing_address( $order, $verify_result );
         }
         $order->save();
     }

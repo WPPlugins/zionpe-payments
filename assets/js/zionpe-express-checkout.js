@@ -39,11 +39,21 @@
     var $form = $('form.cart').first();
     var qty = parseInt($form.find('input.qty').val(), 10);
     var variation = parseInt($form.find('input[name="variation_id"]').val(), 10);
-    return {
+    var out = {
       product_id: P.product_id,
       quantity: qty > 0 ? qty : 1,
       variation_id: variation > 0 ? variation : 0,
     };
+    // Variation attributes (1.26.0): an "any" attribute must be sent, or
+    // WooCommerce refuses the variation ("… is a required field").
+    $form.find('[name^="attribute_"]').each(function () {
+      var name = $(this).attr('name');
+      var value = $(this).val();
+      if (name && value) {
+        out[name] = value;
+      }
+    });
+    return out;
   }
 
   /**

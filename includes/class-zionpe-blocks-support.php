@@ -103,7 +103,15 @@ final class Zionpe_WC_Gateway_Blocks_Support extends AbstractPaymentMethodType {
         // Enqueue Stripe.js
         wp_enqueue_script( 'stripe-js', 'https://js.stripe.com/v3/', array(), '3.0', true );
 
-        return array( 'zionpe-ui', 'wc-zionpe-blocks' );
+        $handles = array( 'zionpe-ui', 'wc-zionpe-blocks' );
+        // Pay with ZionPe in the Cart block's express area (1.26.0).
+        if ( class_exists( 'Zionpe_Pwz_Product' ) ) {
+            $cart_handle = Zionpe_Pwz_Product::instance()->cart_block_handle();
+            if ( $cart_handle ) {
+                $handles[] = $cart_handle;
+            }
+        }
+        return $handles;
     }
 
     /**

@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.25.1
+ * Version: 1.26.0
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.25.1' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.26.0' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -51,6 +51,7 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
         const OPTION_SUCCESS_MESSAGE = 'zionpe_success_message';
         const OPTION_AUTO_UPDATE = 'zionpe_auto_update';
         const OPTION_PAY_WITH_ZIONPE = 'zionpe_pay_with_zionpe';
+        const OPTION_PWZ_PRODUCT = 'zionpe_pwz_product';
 
         /**
          * Get single instance
@@ -194,6 +195,13 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             ));
 
             register_setting( self::OPTION_GROUP, self::OPTION_PAY_WITH_ZIONPE, array(
+                'type' => 'string',
+                'sanitize_callback' => array( $this, 'sanitize_yes_no' ),
+                'default' => 'yes',
+            ));
+
+            // Pay with ZionPe on product and cart pages (1.26.0), on by default.
+            register_setting( self::OPTION_GROUP, self::OPTION_PWZ_PRODUCT, array(
                 'type' => 'string',
                 'sanitize_callback' => array( $this, 'sanitize_yes_no' ),
                 'default' => 'yes',
@@ -1605,11 +1613,26 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                                     </p>
                                 </td>
                             </tr>
+                            <tr>
+                                <th scope="row"><?php esc_html_e( 'Product and cart pages', 'zionpe-payments' ); ?></th>
+                                <td>
+                                    <input type="hidden" name="<?php echo esc_attr( self::OPTION_PWZ_PRODUCT ); ?>" value="no" />
+                                    <label class="zionpe-toggle">
+                                        <input type="checkbox" name="<?php echo esc_attr( self::OPTION_PWZ_PRODUCT ); ?>" value="yes" <?php checked( 'no' !== get_option( self::OPTION_PWZ_PRODUCT, 'yes' ) ); ?> />
+                                        <span class="zionpe-toggle-slider"></span>
+                                    </label>
+                                    <span class="zionpe-toggle-label">
+                                        <?php esc_html_e( 'Show Pay with ZionPe under Add to cart and on the cart page', 'zionpe-payments' ); ?>
+                                    </span>
+                                    <p class="description"><?php esc_html_e( 'The customer gives their email and delivery address on your store, then pays with their saved card. The order is created by WooCommerce checkout with every detail.', 'zionpe-payments' ); ?></p>
+                                </td>
+                            </tr>
                         </table>
                     </div>
                     <?php else : ?>
                     <?php // Keep the Pay with ZionPe choice when the form is saved without WooCommerce. ?>
                     <input type="hidden" name="<?php echo esc_attr( self::OPTION_PAY_WITH_ZIONPE ); ?>" value="<?php echo esc_attr( 'no' === get_option( self::OPTION_PAY_WITH_ZIONPE, 'yes' ) ? 'no' : 'yes' ); ?>" />
+                    <input type="hidden" name="<?php echo esc_attr( self::OPTION_PWZ_PRODUCT ); ?>" value="<?php echo esc_attr( 'no' === get_option( self::OPTION_PWZ_PRODUCT, 'yes' ) ? 'no' : 'yes' ); ?>" />
                     <div class="zionpe-card zionpe-card-disabled">
                         <h2>
                             <span class="dashicons dashicons-cart"></span>
@@ -2402,6 +2425,12 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
             if ( file_exists( ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-express-checkout.php' ) ) {
                 require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-express-checkout.php';
                 Zionpe_Express_Checkout::instance();
+            }
+
+            // Pay with ZionPe on product and cart pages (1.26.0).
+            if ( file_exists( ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-pwz-product.php' ) ) {
+                require_once ZIONPE_PAYMENTS_PLUGIN_DIR . 'includes/class-zionpe-pwz-product.php';
+                Zionpe_Pwz_Product::instance();
             }
         }
 

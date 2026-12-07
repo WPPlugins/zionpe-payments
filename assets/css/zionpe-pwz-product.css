@@ -1,0 +1,73 @@
+/* Pay with ZionPe on product and cart pages (1.26.0). Design: ZionPe vault
+   DESIGN_SYSTEM_RULES.md §26.26 "Woo product + cart page". Light only, the
+   store's own font. */
+
+.zionpe-pwzp { width: 100%; margin: 12px 0 0; clear: both; }
+.zionpe-pwzp[hidden] { display: none !important; }
+.woocommerce-cart .zionpe-pwzp { margin: 10px 0 0; }
+
+.zionpe-pwzp-button {
+	display: flex !important; align-items: center; justify-content: center; gap: 10px;
+	width: 100%; height: var(--zionpe-pwzp-h, 48px); margin: 0; padding: 0 16px;
+	border: 0 !important; border-radius: var(--zionpe-pwzp-r, 6px) !important;
+	background: #000 !important; color: #fff !important;
+	font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1; letter-spacing: 0; text-transform: none;
+	cursor: pointer; box-shadow: none !important; transition: background .15s ease;
+}
+.zionpe-pwzp-button:hover { background: #1F2937 !important; }
+.zionpe-pwzp-button:focus-visible { outline: 2px solid #9CA3AF; outline-offset: 2px; }
+.zionpe-pwzp-button[disabled] { opacity: .7; cursor: wait; }
+.zionpe-pwzp-msg { margin: 8px 0 0; font-size: 13px; color: #92400E; }
+
+/* Panel: right drawer on desktop, bottom sheet on phones. */
+.zionpe-pwzp-backdrop { position: fixed; inset: 0; z-index: 999998; background: rgba(0, 0, 0, .45); }
+.zionpe-pwzp-panel {
+	position: fixed; z-index: 999999; top: 0; right: 0; bottom: 0; width: 440px; max-width: 100%;
+	display: flex; flex-direction: column; background: #fff; color: #111827;
+	border-radius: 16px 0 0 16px; box-shadow: -8px 0 30px rgba(0, 0, 0, .12);
+	font-family: inherit; font-size: 14px; line-height: 1.45; text-align: left;
+}
+@media (max-width: 640px) {
+	.zionpe-pwzp-panel { top: auto; left: 0; width: 100%; max-height: 92vh; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0, 0, 0, .12); }
+	.zionpe-pwzp-panel:before { content: ""; display: block; width: 36px; height: 4px; border-radius: 4px; background: #D1D5DB; margin: 8px auto 0; }
+}
+.zionpe-pwzp-panel * { box-sizing: border-box; }
+.zionpe-pwzp-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 18px; border-bottom: 1px solid #EEE; }
+.zionpe-pwzp-title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: #111827; margin: 0; }
+.zionpe-pwzp-sub { display: block; color: #6B7280; font-size: 13px; margin-top: 2px; }
+.zionpe-pwzp-x { background: none; border: 0; font-size: 22px; line-height: 1; color: #6B7280; cursor: pointer; padding: 2px 4px; }
+.zionpe-pwzp-body { flex: 1; overflow-y: auto; padding: 14px 18px; }
+.zionpe-pwzp-foot { padding: 14px 18px 18px; border-top: 1px solid #EEE; }
+.zionpe-pwzp-lbl { font: 500 11px/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; color: #6B7280; margin: 16px 0 6px; }
+.zionpe-pwzp-lbl:first-child { margin-top: 0; }
+.zionpe-pwzp-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.zionpe-pwzp-f { margin: 0 0 8px; }
+.zionpe-pwzp-f label { display: block; font-size: 12px; color: #374151; margin: 0 0 3px; }
+/* Themes style bare inputs (grey fills, big padding): the panel's own look wins. */
+.zionpe-pwzp-panel .zionpe-pwzp-f input, .zionpe-pwzp-panel .zionpe-pwzp-f select, .zionpe-pwzp-panel .zionpe-pwzp-f textarea {
+	display: block; width: 100%; height: 42px; margin: 0; padding: 0 10px; border: 1px solid #D1D5DB !important; border-radius: 8px;
+	background: #fff !important; color: #111827; font: inherit; font-size: 14px; line-height: normal; box-shadow: none !important;
+}
+.zionpe-pwzp-panel .zionpe-pwzp-f textarea { height: 64px; padding: 8px 10px; resize: vertical; }
+.zionpe-pwzp-panel .zionpe-pwzp-f input:focus, .zionpe-pwzp-panel .zionpe-pwzp-f select:focus, .zionpe-pwzp-panel .zionpe-pwzp-f textarea:focus { outline: none; border-color: #111827 !important; }
+.zionpe-pwzp-panel .zionpe-pwzp-f.err input, .zionpe-pwzp-panel .zionpe-pwzp-f.err select { border-color: #DC2626 !important; }
+.zionpe-pwzp-err { color: #B91C1C; font-size: 12px; margin: 4px 0 0; }
+.zionpe-pwzp-rate { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid #E5E7EB; border-radius: 12px; padding: 10px 12px; margin: 0 0 8px; cursor: pointer; }
+.zionpe-pwzp-rate.on { border-color: #111827; }
+.zionpe-pwzp-rate input { margin: 0 8px 0 0; accent-color: #111827; }
+.zionpe-pwzp-rate span { display: flex; align-items: center; }
+.zionpe-pwzp-rate b { font-weight: 600; white-space: nowrap; }
+.zionpe-pwzp-note { color: #6B7280; font-size: 13px; }
+.zionpe-pwzp-terms { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin: 10px 0 0; }
+.zionpe-pwzp-terms input { margin-top: 3px; accent-color: #111827; }
+.zionpe-pwzp-tot { display: flex; justify-content: space-between; padding: 3px 0; color: #374151; }
+.zionpe-pwzp-tot.big { font-weight: 700; color: #111827; font-size: 16px; border-top: 1px solid #EEE; margin-top: 6px; padding-top: 8px; }
+.zionpe-pwzp-go {
+	display: flex; align-items: center; justify-content: center; width: 100%; height: 48px; margin: 12px 0 0;
+	border: 0; border-radius: 999px; background: #111827; color: #fff; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.zionpe-pwzp-go[disabled] { opacity: .6; cursor: wait; }
+.zionpe-pwzp-bank { text-align: center; color: #6B7280; font-size: 12px; margin: 8px 0 0; }
+.zionpe-pwzp-problem { background: #FFFBEB; border: 1px solid #FDE68A; color: #78350F; border-radius: 12px; padding: 10px 12px; font-size: 13px; margin: 0 0 12px; }
+.zionpe-pwzp-loading { color: #6B7280; font-size: 13px; padding: 24px 0; text-align: center; }
+body.zionpe-pwzp-open { overflow: hidden; }

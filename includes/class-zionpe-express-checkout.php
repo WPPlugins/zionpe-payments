@@ -153,36 +153,19 @@ class Zionpe_Express_Checkout {
      * @return mixed
      */
     private function with_product_cart( $product_id, $variation_id, $quantity, $callback ) {
-        $original         = WC()->cart->get_cart_contents();
-        $original_coupons = WC()->cart->get_applied_coupons();
-        $original_totals  = WC()->session ? WC()->session->get( 'cart_totals' ) : null;
-
-        try {
-            WC()->cart->empty_cart( false );
-            $added = WC()->cart->add_to_cart(
-                $product_id,
-                max( 1, (int) $quantity ),
-                $variation_id ? (int) $variation_id : 0
-            );
-            if ( ! $added ) {
-                throw new Exception( __( 'This product cannot be bought right now.', 'zionpe-payments' ) );
+        // One shared one-product cart (1.26.0, Zionpe_Pwz_Product): the
+        // shopper's cart, coupons, chosen delivery, pending order and saved
+        // cart come back exactly; add-to-cart validation and variation
+        // attributes run like WooCommerce's own Add to cart.
+        $attributes = array();
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- nonce checked by the caller
+        foreach ( $_POST as $key => $value ) {
+            if ( 0 === strpos( (string) $key, 'attribute_' ) && is_scalar( $value ) ) {
+                $attributes[ sanitize_title( (string) $key ) ] = wp_unslash( (string) $value );
             }
-            WC()->cart->calculate_shipping();
-            WC()->cart->calculate_totals();
-
-            return call_user_func( $callback );
-        } finally {
-            // Always restore, including on an exception — a shopper losing
-            // their cart (or their coupons) because a wallet sheet failed is
-            // unacceptable. empty_cart() drops coupons as well as items, so
-            // both go back.
-            WC()->cart->set_cart_contents( $original );
-            WC()->cart->set_applied_coupons( $original_coupons );
-            if ( null !== $original_totals && WC()->session ) {
-                WC()->session->set( 'cart_totals', $original_totals );
-            }
-            WC()->cart->calculate_totals();
         }
+        // phpcs:enable
+        return Zionpe_Pwz_Product::with_product_cart( $product_id, $variation_id, $quantity, $attributes, $callback );
     }
 
     /**
@@ -386,26 +369,6 @@ class Zionpe_Express_Checkout {
     }
 
     /**
-     * Write an address on the order through its own setters (HPOS-safe; the
-     * legacy set_address() writes post meta directly).
-     *
-     * @param WC_Order $order   Order.
-     * @param array    $address Keys like first_name, address_1, email, phone.
-     * @param string   $type    billing|shipping.
-     */
-    private function set_order_address( $order, $address, $type ) {
-        if ( ! is_array( $address ) ) {
-            return;
-        }
-        foreach ( $address as $key => $value ) {
-            $setter = 'set_' . $type . '_' . $key;
-            if ( '' !== (string) $value && is_callable( array( $order, $setter ) ) ) {
-                $order->{$setter}( $value );
-            }
-        }
-    }
-
-    /**
      * Re-quote the cart as it stands and return the wallet-sheet snapshot.
      *
      * @param string $rate_id Shipping rate the shopper picked, if any.
@@ -542,53 +505,34 @@ class Zionpe_Express_Checkout {
         WC()->cart->calculate_shipping();
         WC()->cart->calculate_totals();
 
-        $order = wc_create_order( array( 'customer_id' => get_current_user_id() ) );
-
-        foreach ( WC()->cart->get_cart() as $cart_item ) {
-            $order->add_product(
-                $cart_item['data'],
-                $cart_item['quantity'],
-                array(
-                    'subtotal' => $cart_item['line_subtotal'],
-                    'total'    => $cart_item['line_total'],
-                )
-            );
-        }
-
-        $this->set_order_address( $order, $address, 'billing' );
-        $this->set_order_address( $order, $address, 'shipping' );
-        $order->set_payment_method( 'zionpe' );
-        $order->set_payment_method_title( __( 'ZionPe (Apple Pay / Google Pay)', 'zionpe-payments' ) );
-
-        if ( WC()->cart->needs_shipping() ) {
-            $packages = WC()->shipping()->get_packages();
-            $chosen   = WC()->session->get( 'chosen_shipping_methods', array() );
-            foreach ( $packages as $index => $package ) {
-                $chosen_id = isset( $chosen[ $index ] ) ? $chosen[ $index ] : '';
-                if ( $chosen_id && isset( $package['rates'][ $chosen_id ] ) ) {
-                    $item = new WC_Order_Item_Shipping();
-                    $item->set_shipping_rate( $package['rates'][ $chosen_id ] );
-                    $order->add_item( $item );
-                }
+        // WooCommerce's own checkout builds the order from the cart (1.26.0):
+        // items, fees, delivery line, taxes, coupons held, stock held, the
+        // order attribution hook, and WooCommerce's unpaid-order cleanup.
+        $data = array( 'payment_method' => 'zionpe' );
+        foreach ( (array) $address as $key => $value ) {
+            if ( '' === (string) $value ) {
+                continue;
+            }
+            $data[ 'billing_' . $key ] = $value;
+            if ( 'email' !== $key && WC()->cart->needs_shipping() ) {
+                $data[ 'shipping_' . $key ] = $value;
             }
         }
-        foreach ( WC()->cart->get_coupons() as $code => $coupon ) {
-            $order->apply_coupon( $code );
+        $order_id = WC()->checkout()->create_order( $data );
+        if ( is_wp_error( $order_id ) ) {
+            throw new Exception( $order_id->get_error_message() );
         }
-        foreach ( WC()->cart->get_fees() as $fee ) {
-            $item = new WC_Order_Item_Fee();
-            $item->set_name( $fee->name );
-            $item->set_amount( $fee->amount );
-            $item->set_total( $fee->total );
-            $item->set_tax_class( $fee->tax_class );
-            $order->add_item( $item );
+        $order = wc_get_order( $order_id );
+        if ( ! $order ) {
+            throw new Exception( __( 'The order could not be created. Please try again.', 'zionpe-payments' ) );
         }
-
-        $order->calculate_taxes();
-        $order->calculate_totals( false );
+        $order->set_payment_method_title( __( 'ZionPe (Apple Pay / Google Pay)', 'zionpe-payments' ) );
         $order->update_meta_data( '_zionpe_express_checkout', 'yes' );
-        $this->apply_order_attribution( $order );
-        $order->set_created_via( 'zionpe_express' );
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked by the caller
+        $order->update_meta_data( '_zionpe_page_source', ! empty( $_POST['product_id'] ) ? 'product' : 'cart' );
+        if ( ! $order->get_meta( '_wc_order_attribution_source_type' ) ) {
+            $this->apply_order_attribution( $order );
+        }
         $order->save();
 
         // WooCommerce clears the cart on the order-received page only for the
