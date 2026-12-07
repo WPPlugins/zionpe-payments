@@ -1093,14 +1093,15 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             return $verified;
         }
 
-        $order->payment_complete( $payment_intent_id );
-        $order->add_order_note(
-            sprintf(
-                /* translators: %s: payment intent id */
-                __( 'ZionPe express (Apple Pay / Google Pay) payment completed. Payment Intent: %s', 'zionpe-payments' ),
-                $payment_intent_id
-            )
-        );
+        if ( $this->complete_if_amount_matches( $order, $payment_intent_id, $verified ) ) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: %s: payment intent id */
+                    __( 'ZionPe express (Apple Pay / Google Pay) payment completed. Payment Intent: %s', 'zionpe-payments' ),
+                    $payment_intent_id
+                )
+            );
+        }
         $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
         $order->save();
         return true;
@@ -2081,16 +2082,15 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         }
 
         // Payment successful
-        $order->payment_complete( $payment_intent_id );
-
-        // Add order note
-        $order->add_order_note(
-            sprintf(
-                /* translators: %s: Stripe Payment Intent ID */
-                __( 'ZionPe payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
-                $payment_intent_id
-            )
-        );
+        if ( $this->complete_if_amount_matches( $order, $payment_intent_id, $verify_result ) ) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: %s: Stripe Payment Intent ID */
+                    __( 'ZionPe payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
+                    $payment_intent_id
+                )
+            );
+        }
 
         // Store payment intent ID
         $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
@@ -2218,21 +2218,65 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         // verify-payment; its card belongs to the shopper's ZionPe account and
         // is never kept by this store (paymentMethodId is null for it).
         $is_pwz = is_array( $verify_result ) && ! empty( $verify_result['payWithZionPe'] );
-        $order->payment_complete( $payment_intent );
-        $order->add_order_note(
-            sprintf(
-                /* translators: %s: Stripe Payment Intent ID */
-                $is_pwz
-                    ? __( 'ZionPe payment completed with Pay with ZionPe. Payment Intent ID: %s', 'zionpe-payments' )
-                    : __( 'ZionPe Pay by Bank payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
-                $payment_intent
-            )
-        );
+        if ( $this->complete_if_amount_matches( $order, $payment_intent, $verify_result ) ) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: %s: Stripe Payment Intent ID */
+                    $is_pwz
+                        ? __( 'ZionPe payment completed with Pay with ZionPe. Payment Intent ID: %s', 'zionpe-payments' )
+                        : __( 'ZionPe Pay by Bank payment completed. Payment Intent ID: %s', 'zionpe-payments' ),
+                    $payment_intent
+                )
+            );
+        }
         $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent );
         if ( $is_pwz ) {
             $order->update_meta_data( '_zionpe_pay_with_zionpe', 'yes' );
         }
         $order->save();
+    }
+
+    /**
+     * Mark the order paid only when ZionPe took this order's total (1.25.1).
+     *
+     * verify-payment answers the PaymentIntent's amount (minor units) and
+     * currency. If they do not match the order (more than 1 minor unit apart,
+     * the checkout script's own rounding allowance), the money was taken but
+     * the order is put On hold with a note for the merchant, never Processing.
+     * An answer without an amount (older ZionPe) completes as before.
+     *
+     * @param WC_Order    $order     Order.
+     * @param string      $intent_id PaymentIntent id.
+     * @param array|mixed $verified  verify-payment answer.
+     * @return bool True when completed, false when put On hold.
+     */
+    protected function complete_if_amount_matches( $order, $intent_id, $verified ) {
+        if ( is_array( $verified ) && isset( $verified['amount'] ) && is_numeric( $verified['amount'] ) ) {
+            $paid     = (int) $verified['amount'];
+            $expected = (int) round( (float) $order->get_total() * 100 );
+            $paid_cur = isset( $verified['currency'] ) ? strtoupper( (string) $verified['currency'] ) : '';
+            $cur_ok   = '' === $paid_cur || strtoupper( $order->get_currency() ) === $paid_cur;
+            if ( ! $cur_ok || abs( $paid - $expected ) > 1 ) {
+                $order->set_transaction_id( $intent_id );
+                $order->update_meta_data( '_zionpe_amount_mismatch', wp_json_encode( array( 'paid' => $paid, 'currency' => $paid_cur, 'orderTotal' => $expected ) ) );
+                $order->update_status(
+                    'on-hold',
+                    sprintf(
+                        /* translators: 1: amount paid, 2: currency paid, 3: order total, 4: order currency, 5: payment intent id */
+                        __( 'ZionPe: the customer paid %1$s %2$s but this order totals %3$s %4$s, so it was not marked paid. Check the order and the payment in your ZionPe dashboard, then refund the difference or mark the order as Processing. Payment Intent: %5$s', 'zionpe-payments' ),
+                        wc_format_decimal( $paid / 100, 2 ),
+                        $paid_cur ? $paid_cur : '?',
+                        wc_format_decimal( $expected / 100, 2 ),
+                        strtoupper( $order->get_currency() ),
+                        $intent_id
+                    )
+                );
+                $order->save();
+                return false;
+            }
+        }
+        $order->payment_complete( $intent_id );
+        return true;
     }
 
     /**

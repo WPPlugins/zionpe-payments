@@ -334,6 +334,19 @@ class Zionpe_Express_Checkout {
             wp_send_json_error( array( 'message' => __( 'Cart unavailable.', 'zionpe-payments' ) ) );
         }
 
+        $country  = isset( $_POST['country'] ) ? wc_strtoupper( sanitize_text_field( wp_unslash( $_POST['country'] ) ) ) : '';
+        $state    = isset( $_POST['state'] ) ? sanitize_text_field( wp_unslash( $_POST['state'] ) ) : '';
+        $postcode = isset( $_POST['postcode'] ) ? sanitize_text_field( wp_unslash( $_POST['postcode'] ) ) : '';
+        $city     = isset( $_POST['city'] ) ? sanitize_text_field( wp_unslash( $_POST['city'] ) ) : '';
+        $rate_id  = isset( $_POST['rate_id'] ) ? sanitize_text_field( wp_unslash( $_POST['rate_id'] ) ) : '';
+
+        // The wallet's address first, for the product page too (1.25.1): the
+        // product page used to quote before this ran, so its rates were for
+        // the shopper's previous address.
+        if ( $country ) {
+            $this->set_customer_location( $country, $state, $postcode, $city );
+        }
+
         $product = $this->product_context();
         if ( $product ) {
             $self = $this;
@@ -342,8 +355,8 @@ class Zionpe_Express_Checkout {
                     $product['product_id'],
                     $product['variation_id'],
                     $product['quantity'],
-                    function () use ( $self ) {
-                        return $self->quote_shipping_for_current_cart();
+                    function () use ( $self, $rate_id ) {
+                        return $self->quote_shipping_for_current_cart( $rate_id );
                     }
                 );
                 wp_send_json_success( $snapshot );
@@ -356,25 +369,40 @@ class Zionpe_Express_Checkout {
             wp_send_json_error( array( 'message' => __( 'Your cart is empty.', 'zionpe-payments' ) ) );
         }
 
-        $country  = isset( $_POST['country'] ) ? wc_strtoupper( sanitize_text_field( wp_unslash( $_POST['country'] ) ) ) : '';
-        $state    = isset( $_POST['state'] ) ? sanitize_text_field( wp_unslash( $_POST['state'] ) ) : '';
-        $postcode = isset( $_POST['postcode'] ) ? sanitize_text_field( wp_unslash( $_POST['postcode'] ) ) : '';
-        $city     = isset( $_POST['city'] ) ? sanitize_text_field( wp_unslash( $_POST['city'] ) ) : '';
-        $rate_id  = isset( $_POST['rate_id'] ) ? sanitize_text_field( wp_unslash( $_POST['rate_id'] ) ) : '';
-
-        if ( $country ) {
-            WC()->customer->set_shipping_country( $country );
-            WC()->customer->set_shipping_state( $state );
-            WC()->customer->set_shipping_postcode( $postcode );
-            WC()->customer->set_shipping_city( $city );
-            WC()->customer->set_billing_country( $country );
-            WC()->customer->set_billing_state( $state );
-            WC()->customer->set_billing_postcode( $postcode );
-            WC()->customer->set_billing_city( $city );
-            WC()->customer->save();
-        }
-
         wp_send_json_success( $this->quote_shipping_for_current_cart( $rate_id ) );
+    }
+
+    /**
+     * Put the wallet's place on the WooCommerce customer, so the cart's
+     * shipping rates and taxes are for that address.
+     */
+    private function set_customer_location( $country, $state, $postcode, $city ) {
+        if ( ! WC()->customer ) {
+            return;
+        }
+        WC()->customer->set_shipping_location( $country, $state, $postcode, $city );
+        WC()->customer->set_billing_location( $country, $state, $postcode, $city );
+        WC()->customer->save();
+    }
+
+    /**
+     * Write an address on the order through its own setters (HPOS-safe; the
+     * legacy set_address() writes post meta directly).
+     *
+     * @param WC_Order $order   Order.
+     * @param array    $address Keys like first_name, address_1, email, phone.
+     * @param string   $type    billing|shipping.
+     */
+    private function set_order_address( $order, $address, $type ) {
+        if ( ! is_array( $address ) ) {
+            return;
+        }
+        foreach ( $address as $key => $value ) {
+            $setter = 'set_' . $type . '_' . $key;
+            if ( '' !== (string) $value && is_callable( array( $order, $setter ) ) ) {
+                $order->{$setter}( $value );
+            }
+        }
     }
 
     /**
@@ -444,6 +472,26 @@ class Zionpe_Express_Checkout {
             WC()->session->set( 'chosen_shipping_methods', array( $rate_id ) );
         }
 
+        // The wallet's details, built BEFORE the product branch (1.25.1): the
+        // product page used to read $address before it existed, so its orders
+        // had no address and no email, and tax was worked out for no place.
+        $address = array(
+            'first_name' => $get( 'first_name' ),
+            'last_name'  => $get( 'last_name' ),
+            'email'      => $email,
+            'phone'      => $get( 'phone' ),
+            'address_1'  => $get( 'address_1' ),
+            'address_2'  => $get( 'address_2' ),
+            'city'       => $get( 'city' ),
+            'state'      => $get( 'state' ),
+            'postcode'   => $get( 'postcode' ),
+            'country'    => wc_strtoupper( $get( 'country' ) ),
+        );
+        if ( $address['country'] ) {
+            // Shipping and tax for the cart are worked out from the customer's location.
+            $this->set_customer_location( $address['country'], $address['state'], $address['postcode'], $address['city'] );
+        }
+
         // Buying straight from a product page: price and build the order from a
         // cart holding only that product, then hand the shopper's real cart back.
         $product = $this->product_context();
@@ -470,19 +518,6 @@ class Zionpe_Express_Checkout {
 
         WC()->cart->calculate_shipping();
         WC()->cart->calculate_totals();
-
-        $address = array(
-            'first_name' => $get( 'first_name' ),
-            'last_name'  => $get( 'last_name' ),
-            'email'      => $email,
-            'phone'      => $get( 'phone' ),
-            'address_1'  => $get( 'address_1' ),
-            'address_2'  => $get( 'address_2' ),
-            'city'       => $get( 'city' ),
-            'state'      => $get( 'state' ),
-            'postcode'   => $get( 'postcode' ),
-            'country'    => wc_strtoupper( $get( 'country' ) ),
-        );
 
         try {
             wp_send_json_success( $this->build_order_from_current_cart( $address, $rate_id ) );
@@ -520,8 +555,8 @@ class Zionpe_Express_Checkout {
             );
         }
 
-        $order->set_address( $address, 'billing' );
-        $order->set_address( $address, 'shipping' );
+        $this->set_order_address( $order, $address, 'billing' );
+        $this->set_order_address( $order, $address, 'shipping' );
         $order->set_payment_method( 'zionpe' );
         $order->set_payment_method_title( __( 'ZionPe (Apple Pay / Google Pay)', 'zionpe-payments' ) );
 
