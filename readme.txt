@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.26.0
+Stable tag: 1.26.1
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,9 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.26.1 =
+* An order started with Pay with ZionPe on the cart page is no longer reused if the customer then pays at checkout instead: checkout makes its own order, so one order can never be paid twice.
 
 = 1.26.0 =
 * NEW: Pay with ZionPe on product pages (under Add to cart) and on the cart page (classic cart and the Cart block). The customer gives their email and delivery address in a panel on your store, sees delivery and tax as at checkout, then pays with their saved card; their bank approves every payment.

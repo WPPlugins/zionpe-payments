@@ -868,10 +868,12 @@ class Zionpe_Pwz_Product {
 						$made[] = time();
 						WC()->session->set( 'zionpe_pwz_place_tries', array_values( array_slice( $made, -self::PLACE_LIMIT ) ) );
 					}
-					// The cart page: like checkout, this is the order the cart is paying.
-					if ( 'cart' === $context && WC()->session ) {
-						WC()->session->set( 'order_awaiting_payment', $order->get_id() );
-					}
+					// Never the session's order awaiting payment: if the shopper then pays at
+					// checkout instead, WooCommerce must make a fresh order, not resume this
+					// one while its ZionPe payment can still be completed (two payments on one
+					// order). The cart still empties on this order's Order received page
+					// (wc_clear_cart_after_payment matches its key); an unpaid one is
+					// cancelled by WooCommerce's own cleanup.
 					$back     = 'product' === $context ? get_permalink( $order->get_items() ? current( $order->get_items() )->get_product_id() : 0 ) : wc_get_cart_url();
 					$redirect = $gateway->pwz_sheet_redirect( $order, $back ? $back : wc_get_cart_url() );
 					if ( is_wp_error( $redirect ) ) {
