@@ -56,6 +56,11 @@ class Zionpe_Pwz_Product {
 		// A product-page order must not empty the shopper's real cart on the
 		// order-received page (WooCommerce 9.3+ has this filter).
 		add_filter( 'woocommerce_should_clear_cart_after_payment', array( $this, 'keep_cart_for_page_orders' ) );
+		// The classic checkout shortcode empties the cart on Order received with no
+		// filter (WooCommerce 11.3.1 WC_Shortcode_Checkout::order_received): put the
+		// shopper's own cart back right after, for a product-page order only.
+		add_action( 'woocommerce_before_cart_emptied', array( $this, 'capture_cart_before_empty' ) );
+		add_action( 'woocommerce_cart_emptied', array( $this, 'restore_cart_after_page_order' ), 99 );
 
 		// The one-time merchant prompt (design §26.26 "Woo admin" row).
 		add_action( 'admin_footer', array( $this, 'render_admin_prompt' ) );
@@ -94,6 +99,10 @@ class Zionpe_Pwz_Product {
 		}
 		$gateway = $this->gateway();
 		if ( ! $gateway || 'yes' !== $gateway->enabled || $gateway->is_sandbox() ) {
+			return false;
+		}
+		// Pay with ZionPe intents are signed with the Site Secret (1.26.2).
+		if ( '' === trim( (string) $gateway->get_site_secret() ) ) {
 			return false;
 		}
 		if ( 0 !== strpos( wc_get_checkout_url(), 'https://' ) ) {
@@ -836,6 +845,13 @@ class Zionpe_Pwz_Product {
 		$context = self::context();
 		$f       = self::posted_fields();
 		self::apply_location( $f );
+		// The shopper's own cart as WooCommerce keeps it in the session, so it can be
+		// put back if their Order received page empties it (product page only).
+		$own_cart = 'product' === $context && WC()->session ? array(
+			'cart'                    => WC()->session->get( 'cart' ),
+			'applied_coupons'         => WC()->session->get( 'applied_coupons' ),
+			'chosen_shipping_methods' => WC()->session->get( 'chosen_shipping_methods' ),
+		) : null;
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce checked above
 		$terms_ok = ! empty( $_POST['terms'] );
 		$gateway  = $this->gateway();
@@ -843,7 +859,7 @@ class Zionpe_Pwz_Product {
 		try {
 			$result = $this->on_cart(
 				$context,
-				function () use ( $f, $context, $terms_ok, $gateway ) {
+				function () use ( $f, $context, $terms_ok, $gateway, $own_cart ) {
 					$snap   = self::snapshot( $f );
 					$errors = self::validate( $f );
 					if ( wc_terms_and_conditions_checkbox_enabled() && ! $terms_ok ) {
@@ -880,6 +896,10 @@ class Zionpe_Pwz_Product {
 						$order->update_status( 'cancelled', __( 'Pay with ZionPe could not start for this order. Nothing was taken.', 'zionpe-payments' ) );
 						return array( 'message' => $redirect->get_error_message(), 'unavailable' => 'zionpe_pwz_unavailable' === $redirect->get_error_code() );
 					}
+					if ( $own_cart && ! empty( $own_cart['cart'] ) ) {
+						$own_cart['order_id'] = $order->get_id();
+						WC()->session->set( 'zionpe_pwz_keep_cart', $own_cart );
+					}
 					return array( 'redirect' => $redirect, 'orderId' => $order->get_id() );
 				}
 			);
@@ -911,6 +931,75 @@ class Zionpe_Pwz_Product {
 			return false;
 		}
 		return $clear;
+	}
+
+	/** The cart as it was just before WooCommerce emptied it on this request. */
+	private $cart_before_empty = null;
+
+	/** Is this request the Order received page of a product-page order? */
+	private function on_page_order_received() {
+		global $wp;
+		$received = isset( $wp->query_vars['order-received'] ) ? absint( $wp->query_vars['order-received'] ) : 0;
+		if ( ! $received ) {
+			return 0;
+		}
+		$order = wc_get_order( $received );
+		return ( $order && 'product' === $order->get_meta( self::SOURCE_META ) ) ? $received : 0;
+	}
+
+	/**
+	 * WooCommerce 9.7+ says when it is about to empty the cart: keep what the
+	 * shopper has right now, so a reload of the page never loses it and never
+	 * brings back an older cart.
+	 */
+	public function capture_cart_before_empty() {
+		if ( ! WC()->session || ! $this->on_page_order_received() ) {
+			return;
+		}
+		$this->cart_before_empty = array(
+			'cart'                    => WC()->session->get( 'cart' ),
+			'applied_coupons'         => WC()->session->get( 'applied_coupons' ),
+			'chosen_shipping_methods' => WC()->session->get( 'chosen_shipping_methods' ),
+		);
+	}
+
+	/**
+	 * After WooCommerce emptied the cart on the Order received page of a
+	 * product-page order (the classic checkout shortcode does, with no filter),
+	 * put back the shopper's own cart: the one just captured, or, on WooCommerce
+	 * before 9.7, the one kept in the session when the order was placed.
+	 */
+	public function restore_cart_after_page_order() {
+		static $busy = false;
+		if ( $busy || ! WC()->session || ! WC()->cart ) {
+			return;
+		}
+		$received = $this->on_page_order_received();
+		if ( ! $received ) {
+			return;
+		}
+		$cart = $this->cart_before_empty;
+		$this->cart_before_empty = null;
+		if ( null === $cart ) {
+			$keep = WC()->session->get( 'zionpe_pwz_keep_cart' );
+			if ( is_array( $keep ) && (int) ( $keep['order_id'] ?? 0 ) === $received ) {
+				$cart = $keep;
+			}
+		}
+		WC()->session->set( 'zionpe_pwz_keep_cart', null );
+		if ( ! is_array( $cart ) || empty( $cart['cart'] ) ) {
+			return;
+		}
+		$busy = true;
+		WC()->session->set( 'cart', $cart['cart'] );
+		WC()->session->set( 'applied_coupons', $cart['applied_coupons'] );
+		WC()->session->set( 'chosen_shipping_methods', $cart['chosen_shipping_methods'] );
+		WC()->cart->get_cart_from_session();
+		WC()->cart->calculate_totals();
+		if ( isset( WC()->cart->session ) && is_callable( array( WC()->cart->session, 'persistent_cart_update' ) ) ) {
+			WC()->cart->session->persistent_cart_update();
+		}
+		$busy = false;
 	}
 
 	// ─────────────────────────────────────────────────────────────────────

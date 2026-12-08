@@ -214,7 +214,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     /**
      * Site Secret — gateway setting first, then the main plugin option.
      */
-    protected function get_site_secret() {
+    public function get_site_secret() {
         $gateway_secret = $this->get_option( 'site_secret', '' );
         if ( ! empty( $gateway_secret ) ) {
             return $gateway_secret;
@@ -1396,6 +1396,11 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         if ( 'zionpe' !== $this->id || ! self::pwz_setting_on() || $this->is_sandbox() ) {
             return false;
         }
+        // 1.26.2: ZionPe trusts this shop's address for Pay with ZionPe only on a
+        // request signed with the Site Secret, so without one the button never shows.
+        if ( '' === trim( (string) $this->get_site_secret() ) ) {
+            return false;
+        }
         if ( 0 !== strpos( wc_get_checkout_url(), 'https://' ) ) {
             return false;
         }
@@ -1766,6 +1771,11 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             'customerName'        => $customer_name,
             'orderId'             => $order->get_id(),
             'orderKey'            => $order->get_order_key(),
+            // The shopper's IP as WooCommerce recorded it on the order: this
+            // call comes from the store's server, whose own IP is a hosting
+            // IP that ZionPe's network check reads as a datacenter / VPN.
+            // ZionPe trusts it only because the body is signed (1.26.2).
+            'customerIp'          => (string) $order->get_customer_ip_address(),
             'paymentMethodTypes'  => $types,
             'metadata'            => array(
                 'customer_name'    => $customer_name,
@@ -1776,9 +1786,11 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             ),
         ) );
 
+        // Signed with the Site Secret (1.26.2): ZionPe trusts this order's shop
+        // address for Pay with ZionPe only when this server signed the request.
         $response = wp_remote_post( $url, array(
             'timeout' => 30,
-            'headers' => array( 'Content-Type' => 'application/json' ),
+            'headers' => $this->zionpe_signed_headers( $body ),
             'body'    => $body,
         ) );
 

@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.26.1
+Stable tag: 1.26.2
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,11 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.26.2 =
+* Security: Pay with ZionPe payments are now started from your server and signed with your Site Secret, so ZionPe only ever sends your customers back to your own store. Pay with ZionPe needs the Site Secret: ZionPe settings show "Add your Site Secret" until it is set, and the button stays hidden until then.
+* Buying from a product page keeps everything already in the customer's cart, also on stores using the classic checkout page, which used to empty it on the Order received page.
+* Customers on a normal connection are no longer refused with "payments cannot be processed from this network ... VPN or proxy" when paying with Pay with ZionPe or a bank redirect method: ZionPe used to check your hosting server's address instead of the customer's.
 
 = 1.26.1 =
 * An order started with Pay with ZionPe on the cart page is no longer reused if the customer then pays at checkout instead: checkout makes its own order, so one order can never be paid twice.
