@@ -87,7 +87,7 @@ class Zionpe_Pwz_Product {
 	}
 
 	/**
-	 * Store-wide rules: both switches, the gateway on, a live key, https,
+	 * Store-wide rules: both switches, the gateway on, https,
 	 * ZionPe says Pay with ZionPe is on, guests may check out (or the shopper
 	 * is signed in), and ZionPe did not refuse an intent in this session.
 	 *
@@ -98,7 +98,8 @@ class Zionpe_Pwz_Product {
 			return false;
 		}
 		$gateway = $this->gateway();
-		if ( ! $gateway || 'yes' !== $gateway->enabled || $gateway->is_sandbox() ) {
+		// Sandbox stores too since 1.26.3 (ZionPe keeps sandbox cards apart).
+		if ( ! $gateway || 'yes' !== $gateway->enabled ) {
 			return false;
 		}
 		// Pay with ZionPe intents are signed with the Site Secret (1.26.2).

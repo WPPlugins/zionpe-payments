@@ -3,7 +3,7 @@
  * Plugin Name: ZionPe Payments
  * Plugin URI: https://zionpe.com/zionpe-plugin
  * Description: Accept payments on WordPress & WooCommerce: credit/debit card, Google Pay, Apple Pay, and bank transfer. Sign up at ZionPe, connect your store, and get paid—secure, trusted, and easy.
- * Version: 1.26.2
+ * Version: 1.26.3
  * Author: ZionPe
  * Author URI: https://zionpe.com
  * Text Domain: zionpe-payments
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants
-define( 'ZIONPE_PAYMENTS_VERSION', '1.26.2' );
+define( 'ZIONPE_PAYMENTS_VERSION', '1.26.3' );
 define( 'ZIONPE_PAYMENTS_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ZIONPE_PAYMENTS_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 
@@ -1577,16 +1577,18 @@ if ( ! class_exists( 'Zionpe_Payments' ) ) {
                             $pwz_color = '#92400e';
                             break;
                         case 'on':
-                            $pwz_line  = __( 'On for your account', 'zionpe-payments' );
+                            // 1.26.3: a sandbox key runs Pay with ZionPe with test cards.
+                            $pwz_line  = Zionpe_WC_Gateway::key_is_sandbox( $api_key )
+                                ? __( 'On in sandbox (save and pay with Stripe test cards)', 'zionpe-payments' )
+                                : __( 'On for your account', 'zionpe-payments' );
                             $pwz_color = '#15803d';
                             break;
                         case 'off':
                             $pwz_line  = __( 'Turned off in your ZionPe dashboard', 'zionpe-payments' );
                             $pwz_color = '#92400e';
                             break;
-                        case 'sandbox':
                         case 'missing_key':
-                            $pwz_line  = __( 'Needs a live Site Key', 'zionpe-payments' );
+                            $pwz_line  = __( 'Needs your Site Key', 'zionpe-payments' );
                             $pwz_color = '#92400e';
                             break;
                         case 'unavailable':

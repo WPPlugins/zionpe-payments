@@ -239,7 +239,7 @@ class Zionpe_Express_Checkout {
             . '.zionpe-express-w-center{max-width:320px;margin-left:auto;margin-right:auto}'
             // On a product page the button is its own row under Add to cart.
             . '.zionpe-express-wrap.is-product{clear:both;margin:14px 0 0}'
-            . '.zionpe-express-wrap.is-product.zionpe-express-w-full{max-width:420px}'
+            . '.zionpe-express-wrap.is-product.zionpe-express-w-full{max-width:none}'
         );
 
         wp_localize_script(

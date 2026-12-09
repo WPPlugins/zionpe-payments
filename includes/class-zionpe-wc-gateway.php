@@ -1284,9 +1284,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         if ( '' === $site_key ) {
             return array( 'status' => 'missing_key', 'message' => '' );
         }
-        if ( self::key_is_sandbox( $site_key ) ) {
-            return array( 'status' => 'sandbox', 'message' => '' );
-        }
+        // 1.26.3: a sandbox key asks ZionPe too (Pay with ZionPe works in sandbox, with test cards).
         $api_base_url = rtrim( (string) ( $api_base_url ? $api_base_url : 'https://zionpe.com/api' ), '/' );
         $cache_key    = 'zionpe_pwz_status_' . md5( $site_key . '|' . $api_base_url );
         if ( ! $force ) {
@@ -1393,7 +1391,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
      * @return bool
      */
     protected function pwz_local_rules_pass( $order = null ) {
-        if ( 'zionpe' !== $this->id || ! self::pwz_setting_on() || $this->is_sandbox() ) {
+        if ( 'zionpe' !== $this->id || ! self::pwz_setting_on() ) {
             return false;
         }
         // 1.26.2: ZionPe trusts this shop's address for Pay with ZionPe only on a
@@ -2007,7 +2005,7 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
      * @param array $deps Script dependencies.
      */
     protected function enqueue_pwz_script( $deps = array( 'jquery' ) ) {
-        if ( 'zionpe' !== $this->id || 'yes' !== $this->enabled || ! self::pwz_setting_on() || $this->is_sandbox() ) {
+        if ( 'zionpe' !== $this->id || 'yes' !== $this->enabled || ! self::pwz_setting_on() ) {
             return;
         }
         wp_enqueue_script(

@@ -80,6 +80,20 @@
     );
   }
 
+  // The theme's own Add to cart button: height (clamped to Stripe's 40-55 px)
+  // and corner radius. null when the theme has no such button.
+  function themeButton() {
+    var ref = document.querySelector('form.cart .single_add_to_cart_button');
+    if (!ref || !window.getComputedStyle) return null;
+    var cs = window.getComputedStyle(ref);
+    var h = Math.round(parseFloat(cs.height) || 48);
+    var r = parseFloat(cs.borderTopLeftRadius);
+    return {
+      height: Math.max(40, Math.min(55, h)),
+      radius: isNaN(r) ? '' : Math.min(r, Math.max(40, Math.min(55, h)) / 2) + 'px',
+    };
+  }
+
   function showError(message) {
     var $el = $('#zionpe-express-error');
     if ($el.length) {
@@ -233,11 +247,20 @@
       // `mode: 'payment'` with the current total — the sheet needs an amount to
       // display before an order exists. The charge itself is created later,
       // for the total WooCommerce calculates.
-      this.elements = this.stripe.elements({
+      // Product page: the wallet button takes the theme's Add to cart height
+      // and corners, the same as the Pay with ZionPe button above it (Romman,
+      // 9 Dec 2026: Google Pay was 420x48 with square corners under a 604x44
+      // round theme button). Stripe allows a height of 40 to 55 px only.
+      var theme = P.is_product === 'yes' ? themeButton() : null;
+      var elOpts = {
         mode: 'payment',
         amount: Math.max(snap.total, 50),
         currency: snap.currency,
-      });
+      };
+      if (theme && theme.radius) {
+        elOpts.appearance = { variables: { borderRadius: theme.radius } };
+      }
+      this.elements = this.stripe.elements(elOpts);
 
       this.element = this.elements.create('expressCheckout', {
         paymentMethods: {
@@ -249,7 +272,7 @@
           applePay: P.button.theme === 'white' ? 'white' : 'black',
           googlePay: P.button.theme === 'white' ? 'white' : 'black',
         },
-        buttonHeight: parseInt(P.button.height, 10) || 48,
+        buttonHeight: theme ? theme.height : (parseInt(P.button.height, 10) || 48),
         layout: { maxColumns: 1, maxRows: 2 },
       });
 

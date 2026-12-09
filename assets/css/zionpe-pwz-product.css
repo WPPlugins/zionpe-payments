@@ -2,7 +2,7 @@
    DESIGN_SYSTEM_RULES.md §26.26 "Woo product + cart page". Light only, the
    store's own font. */
 
-.zionpe-pwzp { width: 100%; margin: 12px 0 0; clear: both; }
+.zionpe-pwzp { width: 100%; box-sizing: border-box; margin: 12px 0 0; clear: both; }
 .zionpe-pwzp[hidden] { display: none !important; }
 .woocommerce-cart .zionpe-pwzp { margin: 10px 0 0; }
 

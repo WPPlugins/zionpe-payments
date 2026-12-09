@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.26.2
+Stable tag: 1.26.3
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,10 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.26.3 =
+* Apple Pay and Google Pay buttons on a product page now match your theme: the same width as the Pay with ZionPe button above them (they were cut to 420px), and the same height and rounded corners as your Add to cart button.
+* Pay with ZionPe now works with a sandbox Site Key: save a Stripe test card and pay with it on your sandbox store. Sandbox cards are kept apart from real ZionPe cards, and no money moves.
 
 = 1.26.2 =
 * Security: Pay with ZionPe payments are now started from your server and signed with your Site Secret, so ZionPe only ever sends your customers back to your own store. Pay with ZionPe needs the Site Secret: ZionPe settings show "Add your Site Secret" until it is set, and the button stays hidden until then.
