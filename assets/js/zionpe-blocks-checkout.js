@@ -377,7 +377,7 @@
                 
                 console.log('[ZionPe] Payment intent status:', paymentIntent.status);
                 
-                if (paymentIntent.status === 'succeeded') {
+                if (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_capture') {
                     setRedirectStatus('succeeded');
                     setRedirectMessage('Payment confirmed! Click "Place Order" to complete.');
                     window.zionpeRedirectPaymentIntentId = paymentIntent.id;
@@ -533,6 +533,8 @@
                         intentPayload.paymentMethodTypes = settings.enabled_payment_method_types;
                     }
 
+                    // 1.27.0: this version can finish a held new card (ZionPe's card check code).
+                    intentPayload.cardVerify = true;
                     const response = await fetchWithRetry(apiUrl + '/wp/checkout/create-intent', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -796,7 +798,8 @@
                     // shopper closed the bank window, not that they paid.
                     // Accepting requires_action here (my own change in 1.23.0)
                     // is what placed orders for cancelled Pay by Bank payments.
-                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing')) {
+                    // requires_capture (1.27.0): a new card held for ZionPe's card check, finished by the store's server.
+                    if (paymentIntent && (paymentIntent.status === 'succeeded' || paymentIntent.status === 'processing' || paymentIntent.status === 'requires_capture')) {
                         console.log('[ZionPe] Payment success:', paymentIntent.id);
                         // Clear cache so next order creates new PaymentIntent
                         clearCachedPaymentIntent(settings);

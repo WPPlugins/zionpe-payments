@@ -622,6 +622,8 @@
       if (Array.isArray(gwTypes) && gwTypes.length > 0) {
         payload.paymentMethodTypes = gwTypes;
       }
+      // 1.27.0: this version can finish a held new card (ZionPe's card check code).
+      payload.cardVerify = true;
       return $.ajax({
         url: apiUrl + '/wp/checkout/create-intent',
         method: 'POST',
@@ -791,7 +793,9 @@
         // intent" as success is what placed an order for a Pay by Bank payment
         // the shopper had just cancelled.
         var paidStatus = result.paymentIntent && result.paymentIntent.status;
-        var wentThrough = paidStatus === 'succeeded' || paidStatus === 'processing';
+        // requires_capture (1.27.0): a new card held for ZionPe's card check; the store's server
+        // asks ZionPe, which takes it, releases it or sends the shopper to the code page.
+        var wentThrough = paidStatus === 'succeeded' || paidStatus === 'processing' || paidStatus === 'requires_capture';
 
         if (result.paymentIntent && !wentThrough) {
           self.isSubmitting = false;
@@ -1029,7 +1033,7 @@
             var paymentIntent = result.paymentIntent;
             console.log('[ZionPe] Payment intent status:', paymentIntent.status);
             
-            if (paymentIntent.status === 'succeeded') {
+            if (paymentIntent.status === 'succeeded' || paymentIntent.status === 'requires_capture') {
               self.completeOrderAfterRedirect(paymentIntentId);
             } else if (paymentIntent.status === 'processing') {
               self.showRedirectProcessing(paymentIntentId);

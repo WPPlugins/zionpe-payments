@@ -3,7 +3,7 @@ Contributors: zionpe
 Tags: payments, stripe, woocommerce, payment gateway, credit card
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 1.26.3
+Stable tag: 1.27.0
 Requires PHP: 7.4
 WC requires at least: 3.0
 WC tested up to: 9.5
@@ -172,6 +172,10 @@ Yes, refunds can be processed directly from the WooCommerce order page.
 4. Successful payment confirmation
 
 == Changelog ==
+
+= 1.27.0 =
+* Card check for new cards: a customer who pays by card first sees their bank's own check (a code by SMS, an approval in the bank app or a QR code). If the bank approves a new card without any check, ZionPe holds the payment and asks the customer, on a ZionPe page, for the 4 characters shown after the * in the payment's bank description. With the right code the payment is taken and the customer returns to your Order received page, where the order is marked paid as usual. After 3 wrong codes, or if the customer cannot find the code, the hold is released and nothing is taken; the order stays Pending.
+* A card checked once never needs the code again on any store that takes payments with ZionPe. Apple Pay and Google Pay never need it.
 
 = 1.26.3 =
 * Apple Pay and Google Pay buttons on a product page now match your theme: the same width as the Pay with ZionPe button above them (they were cut to 420px), and the same height and rounded corners as your Add to cart button.

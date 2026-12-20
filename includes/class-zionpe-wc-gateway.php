@@ -2100,6 +2100,19 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
         // Verify payment with ZionPe API
         $verify_result = $this->verify_payment( $payment_intent_id, $order );
 
+        // 1.27.0 card check: the order stays Pending while the shopper types the code on ZionPe's
+        // page; the thank-you page completes it when they come back.
+        if ( is_wp_error( $verify_result ) && 'zionpe_card_code' === $verify_result->get_error_code() ) {
+            $data = $verify_result->get_error_data();
+            $order->update_meta_data( '_zionpe_payment_intent_id', $payment_intent_id );
+            $order->add_order_note( __( 'ZionPe asked the customer to confirm their card with the code from their bank. Nothing is taken until they do.', 'zionpe-payments' ) );
+            $order->save();
+            return array(
+                'result'   => 'success',
+                'redirect' => $data['verifyUrl'],
+            );
+        }
+
         if ( is_wp_error( $verify_result ) ) {
             // Always leave a trace on the order — the card was already
             // confirmed in the browser, so a silent Pending order hides a
@@ -2291,6 +2304,13 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
             return;
         }
         $verify_result = $this->verify_payment( $payment_intent, $order );
+        if ( is_wp_error( $verify_result ) && 'zionpe_card_code' === $verify_result->get_error_code() ) {
+            // Headers are already sent on the thank-you page: send the shopper to the code page from the browser.
+            $data = $verify_result->get_error_data();
+            echo '<script>window.location.replace(' . wp_json_encode( esc_url_raw( $data['verifyUrl'] ) ) . ');</script>';
+            echo '<p><a href="' . esc_url( $data['verifyUrl'] ) . '">' . esc_html__( 'Confirm your card to finish paying', 'zionpe-payments' ) . '</a></p>';
+            return;
+        }
         if ( is_wp_error( $verify_result ) ) {
             $order->add_order_note(
                 sprintf(
@@ -2379,12 +2399,23 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
     protected function verify_payment( $payment_intent_id, $order ) {
         $url = rtrim( $this->api_base_url, '/' ) . '/wp/checkout/verify-payment';
 
+        // 1.27.0 card check: ZionPe may ask the shopper for the 4 characters from the payment's
+        // bank description; its page sends them back to this order's thank-you page.
+        $return_url = add_query_arg(
+            array(
+                'payment_intent'  => rawurlencode( $payment_intent_id ),
+                'redirect_status' => 'succeeded',
+            ),
+            $order->get_checkout_order_received_url()
+        );
         $verify_body = wp_json_encode( array(
             'siteKey'         => $this->site_key,
             'paymentIntentId' => $payment_intent_id,
             'orderId'         => $order->get_id(),
             'orderTotal'      => $order->get_total(),
             'currency'        => $order->get_currency(),
+            'cardVerify'      => true,
+            'returnUrl'       => $return_url,
         ) );
 
         $response = wp_remote_post( $url, array(
@@ -2401,6 +2432,14 @@ class Zionpe_WC_Gateway extends WC_Payment_Gateway {
 
         if ( empty( $body ) || ! isset( $body['success'] ) ) {
             return new WP_Error( 'zionpe_invalid_response', __( 'Invalid response from payment server.', 'zionpe-payments' ) );
+        }
+
+        if ( ! $body['success'] && ! empty( $body['cardCode'] ) && ! empty( $body['verifyUrl'] ) && 0 === strpos( (string) $body['verifyUrl'], 'https://' ) ) {
+            return new WP_Error(
+                'zionpe_card_code',
+                isset( $body['message'] ) ? $body['message'] : __( 'Please confirm your card with the code from your bank.', 'zionpe-payments' ),
+                array( 'verifyUrl' => (string) $body['verifyUrl'] )
+            );
         }
 
         if ( ! $body['success'] ) {
